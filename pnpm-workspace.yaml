@@ -16,7 +16,7 @@ overrides:
 catalog:
   "@cloudflare/workers-types": 5.20261216.1
   fake-indexeddb: 6.2.9
-  hono: 4.13.27
+  hono: 4.13.28
   i18next: 27.2.13
   js-base64: 3.9.10
   lib0: 0.2.121
