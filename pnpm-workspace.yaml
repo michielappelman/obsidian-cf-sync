@@ -18,7 +18,7 @@ catalog:
   fake-indexeddb: 6.2.9
   hono: 4.13.28
   i18next: 27.2.13
-  js-base64: 3.9.10
+  js-base64: 3.9.11
   lib0: 0.2.121
   valibot: 1.6.0
   yjs: 13.6.33
