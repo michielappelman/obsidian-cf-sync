@@ -33,7 +33,7 @@
 		"hono": "catalog:",
 		"js-base64": "catalog:",
 		"miniflare": "5.20261207.1",
-		"oxfmt": "0.83.0",
+		"oxfmt": "0.84.0",
 		"oxlint": "1.97.0",
 		"oxlint-tsgolint": "7.1.2000",
 		"tsx": "4.23.16",
