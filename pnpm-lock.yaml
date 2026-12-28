@@ -184,8 +184,8 @@ settings:
 catalogs:
   default:
     '@cloudflare/workers-types':
-      specifier: 5.20261217.1
-      version: 5.20261217.1
+      specifier: 5.20261223.1
+      version: 5.20261223.1
     fake-indexeddb:
       specifier: 6.2.9
       version: 6.2.9
@@ -227,7 +227,7 @@ importers:
         version: link:packages/sync-core
       '@cloudflare/workers-types':
         specifier: 'catalog:'
-        version: 5.20261217.1
+        version: 5.20261223.1
       '@shun-shobon/oxfmt-config':
         specifier: 7.1.2
         version: 7.1.2(oxfmt@0.84.0)
@@ -423,7 +423,7 @@ importers:
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
-        version: 5.20261217.1
+        version: 5.20261223.1
       wrangler:
         specifier: 4.172.1
         version: 4.172.1(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.2.2(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)))
@@ -476,8 +476,8 @@ packages:
   '@cloudflare/workers-types@5.20261207.1':
     resolution: {integrity: sha512-VTDKl/dJDuNCBNEu95D1CPEV+y69Ak3lFw2xdgVyv29zHjGPYJrPbVN0fKqtPx6rUUjOhWVcOOZhN9ieixLq3Q==}
 
-  '@cloudflare/workers-types@5.20261217.1':
-    resolution: {integrity: sha512-0Mav2trcrOoKasQhMZ23WjvmwMMRGfM2obbKsn24dWEq6i/75pZHy/4qNLkqrPQZjNG1N02o3zZokwbw74Zdqg==}
+  '@cloudflare/workers-types@5.20261223.1':
+    resolution: {integrity: sha512-PEjuRkN/BvRDV2Wi56s2LQLjmQplNfApEa9eA27NLV+Nk5NGjSpoharpasnc16Dxs7TesTsu+fsN3FOqXdGiHA==}
 
   '@cloudflare/workers-utils@0.63.0':
     resolution: {integrity: sha512-sPT0MuY5H/8Vl+YUbmxYml3MYD2aIDTe5joN9koXbyiB/CQ956JtSgEPwbE8yTkci9DWBv3uB5CDPopNLZIQsw==}
@@ -2377,7 +2377,7 @@ snapshots:
 
   '@cloudflare/workers-types@5.20261207.1': {}
 
-  '@cloudflare/workers-types@5.20261217.1': {}
+  '@cloudflare/workers-types@5.20261223.1': {}
 
   '@cloudflare/workers-utils@0.63.0(vitest@5.1.2(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.2.2(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)))':
     dependencies:
