@@ -210,7 +210,7 @@ catalogs:
 
 overrides:
   '@codemirror/state': 6.7.6
-  '@codemirror/view': 6.44.4
+  '@codemirror/view': 6.44.5
 
 patchedDependencies:
   y-codemirror.next@0.3.6: 3c1b517db29610bc9cd2560db2e4f38b589219f30d54663419b5ca2db363d9e2
@@ -320,7 +320,7 @@ importers:
         version: 1.6.0(typescript@7.1.2)
       y-codemirror.next:
         specifier: 0.3.6
-        version: 0.3.6(patch_hash=3c1b517db29610bc9cd2560db2e4f38b589219f30d54663419b5ca2db363d9e2)(@codemirror/state@6.7.6)(@codemirror/view@6.44.4)(yjs@13.6.33)
+        version: 0.3.6(patch_hash=3c1b517db29610bc9cd2560db2e4f38b589219f30d54663419b5ca2db363d9e2)(@codemirror/state@6.7.6)(@codemirror/view@6.44.5)(yjs@13.6.33)
       y-protocols:
         specifier: 1.0.7
         version: 1.0.7(yjs@13.6.33)
@@ -335,8 +335,8 @@ importers:
         specifier: 6.7.6
         version: 6.7.6
       '@codemirror/view':
-        specifier: 6.44.4
-        version: 6.44.4
+        specifier: 6.44.5
+        version: 6.44.5
       fake-indexeddb:
         specifier: 'catalog:'
         version: 6.2.9
@@ -345,7 +345,7 @@ importers:
         version: 21.0.4
       obsidian:
         specifier: 1.16.0
-        version: 1.16.0(@codemirror/state@6.7.6)(@codemirror/view@6.44.4)
+        version: 1.16.0(@codemirror/state@6.7.6)(@codemirror/view@6.44.5)
       tsdown:
         specifier: 0.23.11
         version: 0.23.11(tsx@4.23.16)(typescript@7.1.2)
@@ -496,8 +496,8 @@ packages:
   '@codemirror/state@6.7.6':
     resolution: {integrity: sha512-kAz+AncRtKuIknedxT1bq4XwXv4UowhbkHU1myPrtVb/jZtImWuV5BXzv5vK6i3kYACsdiZiQKFQQ5Mq7elW8w==}
 
-  '@codemirror/view@6.44.4':
-    resolution: {integrity: sha512-maYm2JmzsFS2M48pVUJrWpUFb3DSt8NrmQXOhkov0poun+2ZWfVMm+46DhBmafTW1vK52pxXD7CMBZfhNMr8lA==}
+  '@codemirror/view@6.44.5':
+    resolution: {integrity: sha512-mFVeR1A4126S6l/N6kaCLENrbXu3JhLRC1ClR62l1vG8YtS8ACL5YM3WGvIM7SBezmFcrNvBVB+rnThHNM5iJQ==}
 
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
@@ -1959,7 +1959,7 @@ packages:
     resolution: {integrity: sha512-kMnyIP3t1QrxUNyQVqs3hrobUS5cD1HJHPeK9pZBez+oY1Th6zYZ2/tgrE9etSURpmam76YBWGbhwU9lubHqJA==}
     peerDependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
 
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
@@ -2319,7 +2319,7 @@ packages:
     resolution: {integrity: sha512-GnmVXhTe+UtoFbbaSdwhq6gdAQZdIY9az0Xj6HR2J4PO6Yw4w3xaaSssU+6T72WhXAI0wf9FbuY2s0Ms+WrexA==}
     peerDependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       yjs: ^13.5.6
 
   y-protocols@1.0.7:
@@ -2392,13 +2392,13 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/common': 1.5.2
 
   '@codemirror/language@6.12.4':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/common': 1.5.2
       '@lezer/highlight': 1.2.3
       '@lezer/lr': 1.4.10
@@ -2408,7 +2408,7 @@ snapshots:
     dependencies:
       '@marijn/find-cluster-break': 1.0.4
 
-  '@codemirror/view@6.44.4':
+  '@codemirror/view@6.44.5':
     dependencies:
       '@codemirror/state': 6.7.6
       crelt: 1.0.7
@@ -3381,10 +3381,10 @@ snapshots:
 
   oauth4webapi@3.8.9: {}
 
-  obsidian@1.16.0(@codemirror/state@6.7.6)(@codemirror/view@6.44.4):
+  obsidian@1.16.0(@codemirror/state@6.7.6)(@codemirror/view@6.44.5):
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@types/codemirror': 5.60.8
       moment: 2.31.0
 
@@ -3756,10 +3756,10 @@ snapshots:
 
   ws@8.23.1: {}
 
-  y-codemirror.next@0.3.6(patch_hash=3c1b517db29610bc9cd2560db2e4f38b589219f30d54663419b5ca2db363d9e2)(@codemirror/state@6.7.6)(@codemirror/view@6.44.4)(yjs@13.6.33):
+  y-codemirror.next@0.3.6(patch_hash=3c1b517db29610bc9cd2560db2e4f38b589219f30d54663419b5ca2db363d9e2)(@codemirror/state@6.7.6)(@codemirror/view@6.44.5)(yjs@13.6.33):
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       lib0: 0.2.121
       yjs: 13.6.33
 
