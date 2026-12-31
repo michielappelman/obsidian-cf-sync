@@ -1,7 +1,7 @@
 {
 	"id": "cf-sync",
 	"name": "CF Sync",
-	"version": "0.3.2",
+	"version": "0.4.0",
 	"minAppVersion": "1.13.0",
 	"description": "Sync personal vaults and collaboratively edit Markdown through your Cloudflare account.",
 	"author": "Shuntaro Nishizawa",

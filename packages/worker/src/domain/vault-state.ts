@@ -4,7 +4,6 @@ export interface VaultMeta {
 	revision: number;
 	r2Revision: number;
 	exclusions: string[];
-	vaultId: string;
 }
 
 export interface StoredTextFile {

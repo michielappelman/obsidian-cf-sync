@@ -1,5 +1,7 @@
 # CF Sync
 
+![CF Sync](docs/assets/social-preview.png)
+
 English | [日本語](README.ja.md)
 
 An Obsidian plugin that syncs notes and attachments across devices using Cloudflare Workers, Durable Objects, and R2. You host the server in your own Cloudflare account.
@@ -57,7 +59,7 @@ pnpm --filter @cf-sync/worker exec cf deploy --secrets-file .dev.vars
 In Obsidian, open **Settings → Community plugins → Browse**, search for **CF Sync**, and install and enable it. If restricted mode is on, turn on community plugins first.
 
 1. Enter your server URL and device name in the CF Sync settings, then sign in.
-2. Complete Access authentication in your browser and return to Obsidian from the callback page.
+2. Complete Access authentication in your browser, then paste the login code shown on the page into Obsidian.
 3. Create a remote vault on your first device. Select the same remote vault on additional devices.
 4. If existing files conflict, review the initial confirmation screen. Files with different contents are kept under separate names.
 
@@ -65,18 +67,19 @@ Each local vault connects to one remote vault. To use a different remote vault, 
 
 ## CLI
 
-Sync a Vault without Obsidian on macOS or Linux with Node.js 24 or later. Create an Access [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) and allow it with a **Service Auth** policy.
+Sync a Vault without Obsidian on macOS or Linux with Node.js 24 or later. `login` shows a URL to open in your browser; paste the login code shown after signing in.
 
 ```sh
 npm install -g obsidian-cf-sync
 export CF_SYNC_SERVER_URL=https://sync.example.com
-export CF_ACCESS_CLIENT_ID='your-client-id'
-export CF_ACCESS_CLIENT_SECRET='your-client-secret'
+obsidian-cf-sync login
 
 obsidian-cf-sync vault list
 obsidian-cf-sync init ./vault --vault REMOTE_VAULT_ID
 obsidian-cf-sync sync ./vault
 ```
+
+For CI and other unattended runs, create an Access [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/), allow it with a **Service Auth** policy, and set `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. These variables take precedence over a saved login.
 
 See `obsidian-cf-sync --help` for more options.
 

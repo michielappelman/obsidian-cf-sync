@@ -48,14 +48,10 @@ export class BlobStorage {
 		body: ReadableStream<Uint8Array> | null,
 		sizeHeader: string | null,
 	): Promise<BlobRef> {
-		const previous = await this.bucket.head(this.key(key));
+		const existing = await this.findUploaded(key, expected);
 
-		if (previous) {
-			if (previous.customMetadata?.["digest"] !== expected) {
-				throw new ApplicationError("conflict", "Blob id reused with different content");
-			}
-
-			return { key, size: previous.size, digest: expected };
+		if (existing) {
+			return existing;
 		}
 
 		if (!body) {
@@ -69,11 +65,18 @@ export class BlobStorage {
 		const length = v.parse(contentSizeSchema, sizeHeader);
 		const object = await this.store(key, expected, body, length);
 
-		if (!object) {
+		if (object) {
+			return { key, size: object.size, digest: expected };
+		}
+
+		// The conditional put lost to another upload of this key, usually a retry of the same content.
+		const concurrent = await this.findUploaded(key, expected);
+
+		if (!concurrent) {
 			throw new ApplicationError("conflict", "Blob was uploaded concurrently");
 		}
 
-		return { key, size: object.size, digest: expected };
+		return concurrent;
 	}
 
 	async collectUnreferenced(referenced: Set<string>): Promise<number | null> {
@@ -81,7 +84,7 @@ export class BlobStorage {
 		let options: R2ListOptions = { prefix };
 		let nextExpiry: number | null = null;
 
-		for (;;) {
+		while (true) {
 			const listing = await this.bucket.list(options);
 			nextExpiry = await this.deleteExpired(listing.objects, referenced, nextExpiry);
 
@@ -120,6 +123,20 @@ export class BlobStorage {
 		}
 
 		return nextExpiry;
+	}
+
+	private async findUploaded(key: string, expected: string): Promise<BlobRef | null> {
+		const object = await this.bucket.head(this.key(key));
+
+		if (!object) {
+			return null;
+		}
+
+		if (object.customMetadata?.["digest"] !== expected) {
+			throw new ApplicationError("conflict", "Blob id reused with different content");
+		}
+
+		return { key, size: object.size, digest: expected };
 	}
 
 	private async store(

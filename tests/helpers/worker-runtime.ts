@@ -80,25 +80,31 @@ async function bundleWorker() {
 	return built.outputFiles[0]!.text;
 }
 
+const workerName = "cf-sync-test";
+
 function runtimeOptions(script: string, storage: string | undefined): MiniflareOptions {
-	const options: MiniflareOptions = {
-		modules: true,
-		script,
-		compatibilityDate: "2026-07-30",
-		durableObjects: {
-			ACCOUNT: { className: "AccountDO", useSQLite: true },
-			VAULTS: { className: "TestVault", useSQLite: true },
-		},
-		r2Buckets: ["BUCKET"],
-	};
-
-	if (storage === undefined) {
-		return options;
-	}
-
 	return {
-		...options,
-		durableObjectsPersist: join(storage, "do"),
-		r2Persist: join(storage, "r2"),
+		resourcePersistencePath: storage,
+		workers: [
+			{
+				config: {
+					name: workerName,
+					compatibilityDate: "2026-07-30",
+					manifest: {
+						mainModule: "worker.js",
+						modules: { "worker.js": { type: "esm", contents: script } },
+					},
+					env: {
+						ACCOUNT: { type: "durable-object", worker: workerName, exportName: "AccountDO" },
+						VAULTS: { type: "durable-object", worker: workerName, exportName: "TestVault" },
+						BUCKET: { type: "r2" },
+					},
+					exports: {
+						AccountDO: { type: "durable-object", storage: "sqlite" },
+						TestVault: { type: "durable-object", storage: "sqlite" },
+					},
+				},
+			},
+		],
 	};
 }

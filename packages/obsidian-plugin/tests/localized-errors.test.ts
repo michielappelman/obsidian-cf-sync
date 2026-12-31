@@ -1,8 +1,8 @@
+import { OAuthClient } from "@cf-sync/sync-core/auth/infra/oauth-client";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { serverOrigin } from "../src/domain/server-origin";
 import { setLanguage } from "../src/i18n";
-import { OAuthClient } from "../src/infra/auth/oauth-client";
 import { SyncApi, serverConnection } from "../src/infra/http/api-client";
 
 afterEach(() => setLanguage("en"));

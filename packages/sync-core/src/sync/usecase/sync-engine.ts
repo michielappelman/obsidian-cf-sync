@@ -1,50 +1,40 @@
-import { isExcluded } from "@cf-sync/protocol";
-import type { ServerMessage } from "@cf-sync/protocol";
+import type { Operation, OperationResult } from "@cf-sync/protocol";
 import type * as Y from "yjs";
 
 import { ConnectionError } from "../../domain/connection-error";
 import { DocumentNotFoundError } from "../../domain/document-not-found-error";
 import type { LocalFile } from "../domain/sync-state";
-import type { Documents } from "../service/documents";
 import { isTextEdit } from "../service/pending-operations";
 import { Presence } from "../service/presence";
 import { SyncConnection } from "../service/sync-connection";
+import type { SyncNotification } from "../service/sync-connection";
 import { SyncScheduler } from "../service/sync-scheduler";
 import type { SyncState } from "../service/sync-state";
-import type { FetchedFile } from "./receive-file";
-import { SendPending } from "./send-pending";
+import { EditorDocuments } from "./editor-documents";
+import type { ChangeNotification } from "./receive-file";
+import type { SendPending } from "./send-pending";
 import type { SyncOptions } from "./sync-options";
 import { SyncSession } from "./sync-session";
+
+type Lifecycle =
+	| { phase: "starting" | "connecting" | "ready" | "paused" | "disposed" }
+	| { phase: "offline" | "error"; error: unknown };
 
 export class SyncEngine {
 	private readonly session: SyncSession;
 	private readonly sendPending: SendPending;
-	private paused = false;
-	private disposed = false;
 	private readonly connection: SyncConnection;
-	private stopped = false;
-	private ready = false;
-	private requestedReconcile = 0;
-	private completedReconcile = 0;
-	private synchronizing: Promise<void> | undefined;
-	private syncGeneration = -1;
-	private readonly incomingTasks = new Set<Promise<void>>();
 	private readonly presence: Presence;
-	private readonly scheduler = new SyncScheduler(() => {
-		if (this.ready) {
-			void this.flushPending();
-			if (this.requestedReconcile > this.completedReconcile) {
-				void this.syncNow();
-			}
-		} else {
-			void this.syncNow();
-		}
-	});
+	private readonly editors: EditorDocuments;
+	private readonly scheduler = new SyncScheduler(() => this.runScheduled());
+	private lifecycle: Lifecycle = { phase: "starting" };
+	private needsReconcile = false;
+	private fullSync: { signal: AbortSignal; task: Promise<void> } | undefined;
+	private readonly incoming = new Set<Promise<void>>();
 
 	constructor(private readonly options: SyncOptions) {
-		const { api } = options;
 		this.connection = new SyncConnection(
-			api,
+			options.api,
 			(message) => this.receive(message),
 			(error) => this.failed(error),
 		);
@@ -64,376 +54,343 @@ export class SyncEngine {
 			onConflict: options.onConflict,
 			onEdit: (file, doc) => this.editorChanged(file, doc),
 			onRemap: (doc, fileId) => this.presence.remapDoc(doc, fileId),
-			onQueued: () => this.queued(),
+			onQueued: () => this.reportStatus(),
 			confirmInitial: options.confirmInitial,
 		});
-		this.sendPending = new SendPending(
-			this.state,
-			api,
-			this.documents,
-			(work) => this.session.enqueue(work),
-			(operation) => {
-				if (isTextEdit(operation)) {
-					return this.connection.operate(operation);
-				}
-				return api.operate(operation);
-			},
-			(operation, result) => {
-				if (result.conflict || !isTextEdit(operation)) {
-					this.requestReconcile();
-				}
-			},
+		this.sendPending = this.session.createSender(
+			(operation) => this.operate(operation),
+			(operation, result) => this.acknowledged(operation, result),
 		);
+		this.editors = new EditorDocuments(this.session, this.presence);
 	}
 
 	private get state(): SyncState {
 		return this.session.state;
 	}
 
-	private get documents(): Documents {
-		return this.session.documents;
-	}
+	private get stopped(): boolean {
+		const { phase } = this.lifecycle;
 
-	private get active(): boolean {
-		return !this.paused && !this.disposed && !this.stopped;
+		return phase === "paused" || phase === "error" || phase === "disposed";
 	}
 
 	async start(): Promise<void> {
 		await this.session.enqueue(async () => {
-			this.state.emit("starting");
+			this.reportStatus();
 			await this.state.load();
-			await this.session.recoverLocalChanges();
+			// The first report was made before the stored counts were loaded.
+			this.reportStatus();
 		});
-		await this.syncNow();
+		await this.rescan();
 	}
 
 	pause(): void {
-		this.paused = true;
-		this.scheduler.cancel();
-		this.disconnect();
-		this.state.emit("paused");
+		if (this.lifecycle.phase === "disposed") {
+			return;
+		}
+
+		this.disconnect({ phase: "paused" });
+		this.reportStatus();
 	}
 
 	async resume(): Promise<void> {
-		this.paused = false;
+		if (this.lifecycle.phase === "paused") {
+			this.lifecycle = { phase: "connecting" };
+		}
 		await this.refresh();
 	}
 
 	async refresh(): Promise<void> {
-		if (this.paused || this.disposed) {
+		const { phase } = this.lifecycle;
+		if (phase === "paused" || phase === "disposed") {
 			return;
 		}
 
-		this.stopped = false;
-		this.scheduler.cancel();
-		this.disconnect();
-		const generation = this.connection.generation;
-		await this.session.enqueue(async () => {
-			if (!this.isCurrent(generation)) {
-				return;
-			}
+		this.disconnect({ phase: "connecting" });
+		await this.rescan();
+	}
 
-			await this.session.recoverLocalChanges();
-		});
-		await this.syncNow();
+	private async rescan(): Promise<void> {
+		const { signal } = this.connection;
+		try {
+			await this.session.enqueue(async () => {
+				if (!signal.aborted) {
+					await this.session.recoverLocalChanges();
+				}
+			});
+		} finally {
+			// A scan that failed is the caller's to report. The engine still connects: the other files
+			// keep synchronizing, and a file that cannot be read may turn out to be excluded by now.
+			await this.syncNow();
+		}
 	}
 
 	async dispose(): Promise<void> {
-		this.disposed = true;
 		this.pause();
-		await this.synchronizing;
-		await Promise.all(this.incomingTasks);
+		this.lifecycle = { phase: "disposed" };
+		await this.fullSync?.task;
+		await Promise.all(this.incoming);
 		await this.session.idle();
 		this.presence.dispose();
 		this.session.dispose();
 		this.options.store.close();
 	}
 
-	getDoc(path: string): Y.Doc | undefined {
-		const file = this.syncedFileByPath(path);
-		if (!file) {
-			return undefined;
-		}
-
-		return this.documents.get(file.id);
-	}
-
-	/**
-	 * Retains the document only if `attach` binds an editor to it within the same queued step.
-	 * Queued work skips disk writes for retained documents, so it must never see one whose editor holds other text.
-	 */
-	async ensureDoc(path: string, attach: (doc: Y.Doc) => boolean): Promise<Y.Doc | undefined> {
-		return await this.session.enqueue(async () => {
-			const file = this.syncedFileByPath(path);
-			if (file?.kind !== "text") {
-				return undefined;
-			}
-
-			const doc = await this.documents.retain(file);
-			if (attach(doc)) {
-				return doc;
-			}
-
-			this.documents.release(doc);
-			this.documents.closeUnused(doc);
-
-			return undefined;
-		});
-	}
-
-	setDeviceName(name: string): void {
-		this.presence.setName(name);
-	}
-
-	getAwareness(doc: Y.Doc) {
-		const file = this.syncedFileByDoc(doc);
-		if (!file) {
-			return undefined;
-		}
-		return this.presence.getAwareness(file.id, doc);
-	}
-
-	setSelection(owner: object, doc: Y.Doc, anchor: number, head: number): void {
-		const file = this.syncedFileByDoc(doc);
-		if (!file) {
-			this.presence.clearSelection(owner);
-			return;
-		}
-		this.presence.setSelection(owner, doc, anchor, head);
-	}
-
-	clearSelection(owner: object): void {
-		this.presence.clearSelection(owner);
-	}
-
-	/** Call when the editor detaches, so queued remote updates write the file instead of waiting for an editor save. */
-	releaseDoc(doc: Y.Doc): void {
-		this.documents.release(doc);
-		void this.session
-			.enqueue(() => this.documents.closeUnused(doc))
-			.catch((error: unknown) => this.state.emit("error", error));
-	}
-
-	capture(path: string): Promise<void> {
-		return this.session.enqueue(async () => {
-			await this.session.changes.capture(path);
-			this.schedule();
-		});
-	}
-
-	captureDelete(path: string): Promise<void> {
-		return this.session.enqueue(async () => {
-			await this.session.changes.delete(path);
-			this.schedule();
-		});
-	}
-
-	captureRename(oldPath: string, path: string): Promise<void> {
-		return this.session.enqueue(async () => {
-			await this.session.changes.rename(oldPath, path);
-			this.schedule();
-		});
-	}
-
 	syncNow(): Promise<void> {
-		if (this.synchronizing) {
-			if (this.syncGeneration === this.connection.generation) {
-				return this.synchronizing;
-			}
-			return this.synchronizing.then(() => this.syncNow());
+		if (this.stopped) {
+			return Promise.resolve();
 		}
-		this.syncGeneration = this.connection.generation;
-		this.synchronizing = this.synchronizeNow().finally(() => {
-			this.synchronizing = undefined;
+
+		const { signal } = this.connection;
+		if (this.fullSync?.signal === signal) {
+			return this.fullSync.task;
+		}
+
+		// The sync of a replaced connection unwinds first, so its open confirmation is answered before this one would ask.
+		if (this.fullSync) {
+			return this.fullSync.task.then(() => this.syncNow());
+		}
+
+		const task = this.onConnection(() => this.synchronize(signal)).finally(() => {
+			this.fullSync = undefined;
 		});
-		return this.synchronizing;
+		this.fullSync = { signal, task };
+
+		return task;
 	}
 
-	private async synchronizeNow(): Promise<void> {
-		if (!this.active) {
+	private async synchronize(signal: AbortSignal): Promise<void> {
+		const step = <T>(work: () => T | Promise<T>) => this.session.enqueue(work, signal);
+
+		await step(() => this.beginSync());
+		await this.connection.connect(signal);
+		await step(() => this.presence.connect());
+
+		const initial = await this.options.api.snapshot();
+		const confirmed = await this.session.reconcile.prepare(initial, signal);
+		if (!confirmed) {
+			await step(() => this.pause());
+
 			return;
 		}
-		const generation = this.connection.generation;
+
+		await step(() => this.becomeReady());
+		await this.sendPending.run(signal);
+
+		// The first snapshot predates what was just sent.
+		const latest = await this.options.api.snapshot();
+		await this.session.reconcile.run(latest, signal);
+		await step(() => this.completeSync());
+
+		// Callers expect changes announced during the sync to be applied once it resolves.
+		await Promise.all(this.incoming);
+	}
+
+	private async beginSync(): Promise<void> {
+		if (this.lifecycle.phase !== "ready") {
+			this.lifecycle = { phase: "connecting" };
+		}
+		// Cleared before the snapshots are taken, so a request arriving during this sync leads to another one.
+		this.needsReconcile = false;
+		// Reported directly: a ready connection with nothing to send would otherwise show as synced.
 		this.state.emit("syncing");
-		try {
-			await this.session.enqueue(() => this.session.recovery.run());
-			if (!this.isCurrent(generation)) {
-				return;
-			}
-			await this.connection.connect();
-			if (!this.isCurrent(generation)) {
-				return;
-			}
-			this.presence.connect();
-			await this.synchronize(generation);
-			await Promise.all(this.incomingTasks);
-		} catch (error) {
-			if (this.isCurrent(generation)) {
-				this.failed(error);
-			}
-		}
+		await this.session.recovery.run();
 	}
 
-	private async flushPending(): Promise<void> {
-		if (!this.ready || !this.connection.connected) {
-			await this.syncNow();
-			return;
-		}
-		const generation = this.connection.generation;
-		try {
-			await this.sendPending.run(() => this.isCurrent(generation));
-			if (!this.isCurrent(generation)) {
-				return;
-			}
-			await this.session.enqueue(() => this.state.emitProgress());
-			this.schedulePending();
-		} catch (error) {
-			if (this.isCurrent(generation)) {
-				this.failed(error);
-			}
-		}
+	private becomeReady(): void {
+		this.editors.forgetExcluded();
+		this.lifecycle = { phase: "ready" };
 	}
 
-	private async synchronize(generation: number): Promise<void> {
-		const requested = this.requestedReconcile;
-		const initialSnapshot = await this.options.api.snapshot();
-		if (!this.isCurrent(generation)) {
-			return;
-		}
-
-		const initialized = await this.session.reconcile.initialize(initialSnapshot, () =>
-			this.isCurrent(generation),
-		);
-		if (!this.isCurrent(generation)) {
-			return;
-		}
-		if (!initialized) {
-			this.pause();
-
-			return;
-		}
-
-		await this.session.enqueue(() => this.forgetExcludedDocs());
-
-		this.ready = true;
-		await this.sendPending.run(() => this.isCurrent(generation));
-		if (!this.isCurrent(generation)) {
-			return;
-		}
-
-		const snapshot = await this.options.api.snapshot();
-		if (!this.isCurrent(generation)) {
-			return;
-		}
-
-		await this.session.reconcile.run(snapshot, () => this.isCurrent(generation));
-		if (!this.isCurrent(generation)) {
-			return;
-		}
-
-		this.completedReconcile = requested;
-		this.state.emitProgress();
+	private completeSync(): void {
 		this.scheduler.succeeded();
-		this.schedulePending();
+		this.reportStatus();
+		this.scheduleRemaining();
 	}
 
-	private forgetExcludedDocs(): void {
-		for (const file of this.state.data.files) {
-			const doc = this.documents.get(file.id);
-			if (doc && isExcluded(file.path, this.state.data.exclusions)) {
-				this.presence.forgetDoc(doc);
-			}
+	private runScheduled(): void {
+		if (this.lifecycle.phase !== "ready") {
+			void this.syncNow();
+
+			return;
+		}
+
+		// Unsent changes go out without waiting for a reconciliation, which may be downloading attachments.
+		void this.onConnection((signal) => this.flushPending(signal));
+		if (this.needsReconcile) {
+			void this.syncNow();
 		}
 	}
 
-	private schedulePending(): void {
-		const hasPending = this.state.hasPending();
-		if (hasPending || this.requestedReconcile > this.completedReconcile) {
+	private async flushPending(signal: AbortSignal): Promise<void> {
+		await this.sendPending.run(signal);
+		await this.session.enqueue(() => {
+			this.reportStatus();
+			this.scheduleRemaining();
+		}, signal);
+	}
+
+	private operate(operation: Operation): Promise<OperationResult> {
+		if (isTextEdit(operation)) {
+			return this.connection.operate(operation);
+		}
+
+		return this.options.api.operate(operation);
+	}
+
+	private acknowledged(operation: Operation, result: OperationResult): void {
+		// Only a text edit is settled by its acknowledgment alone.
+		if (result.conflict || !isTextEdit(operation)) {
+			this.requestReconcile();
+		}
+	}
+
+	private scheduleRemaining(): void {
+		if (this.state.hasPending() || this.needsReconcile) {
 			this.schedule();
 		}
 	}
 
-	private failed(error: unknown): void {
-		if (error instanceof DocumentNotFoundError) {
-			this.requestReconcile(100);
-
-			return;
-		}
-
-		this.disconnect();
-		if (!(error instanceof ConnectionError)) {
-			this.stopped = true;
-			this.scheduler.cancel();
-			this.state.emit("error", error);
-
-			return;
-		}
-
-		this.state.emit("offline", error);
-		this.scheduler.retry();
-	}
-
-	private isCurrent(generation: number): boolean {
-		return generation === this.connection.generation && this.active;
+	private requestReconcile(delay?: number): void {
+		this.needsReconcile = true;
+		this.schedule(delay);
 	}
 
 	private schedule(delay?: number): void {
-		if (!this.active) {
+		// While offline the retry timer is already running, and a new change must not cut its backoff short.
+		if (this.stopped || this.lifecycle.phase === "offline") {
 			return;
 		}
 
 		this.scheduler.schedule(delay);
 	}
 
-	private requestReconcile(delay?: number): void {
-		this.requestedReconcile += 1;
-		this.schedule(delay);
+	private async onConnection(work: (signal: AbortSignal) => void | Promise<void>): Promise<void> {
+		const { signal } = this.connection;
+		try {
+			await work(signal);
+		} catch (error) {
+			if (!signal.aborted) {
+				this.failed(error);
+			}
+		}
 	}
 
-	private disconnect(): void {
+	private failed(error: unknown): void {
+		// The file was deleted after its snapshot was taken; a new snapshot no longer lists it.
+		if (error instanceof DocumentNotFoundError) {
+			this.requestReconcile(100);
+
+			return;
+		}
+
+		if (error instanceof ConnectionError) {
+			this.disconnect({ phase: "offline", error });
+			this.scheduler.retry();
+		} else {
+			this.disconnect({ phase: "error", error });
+		}
+		this.reportStatus();
+	}
+
+	private disconnect(next: Lifecycle): void {
+		this.lifecycle = next;
+		this.scheduler.cancel();
 		this.presence.disconnect();
-		this.ready = false;
 		this.connection.disconnect();
 	}
 
-	private syncedFileByPath(path: string): LocalFile | undefined {
-		const file = this.state.data.files.find((candidate) => candidate.path === path);
-
-		return this.synced(file);
-	}
-
-	private syncedFileByDoc(doc: Y.Doc): LocalFile | undefined {
-		const file = this.state.data.files.find(
-			(candidate) => this.documents.get(candidate.id) === doc,
-		);
-
-		return this.synced(file);
-	}
-
-	private synced(file: LocalFile | undefined): LocalFile | undefined {
-		if (!file || isExcluded(file.path, this.state.data.exclusions)) {
-			return undefined;
+	private reportStatus(): void {
+		const { lifecycle } = this;
+		switch (lifecycle.phase) {
+			case "starting":
+			case "paused":
+				this.state.emit(lifecycle.phase);
+				break;
+			case "connecting":
+				this.state.emit("syncing");
+				break;
+			case "ready":
+				this.state.emitProgress();
+				break;
+			case "offline":
+			case "error":
+				this.state.emit(lifecycle.phase, lifecycle.error);
+				break;
+			case "disposed":
+				break;
 		}
-
-		return file;
 	}
 
-	private queued(): void {
-		if (this.paused) {
-			this.state.emit("paused");
-			return;
+	private receive(message: SyncNotification): void {
+		const task = this.onConnection((signal) => this.handle(message, signal));
+		this.incoming.add(task);
+		void task.finally(() => this.incoming.delete(task));
+	}
+
+	private async handle(message: SyncNotification, signal: AbortSignal): Promise<void> {
+		switch (message.type) {
+			case "presence":
+				this.presence.receive(message);
+				break;
+			case "settings":
+				this.requestReconcile();
+				break;
+			case "r2":
+				await this.session.enqueue(() => this.receiveR2(message.revision), signal);
+				break;
+			case "changed":
+			case "text":
+				await this.receiveChange(message, signal);
+				break;
 		}
-		this.state.emit("syncing");
+	}
+
+	private async receiveR2(revision: number): Promise<void> {
+		this.state.data.r2Revision = Math.max(this.state.data.r2Revision, revision);
+		await this.state.persist();
+		this.reportStatus();
+	}
+
+	private async receiveChange(message: ChangeNotification, signal: AbortSignal): Promise<void> {
+		// Downloading outside the queue keeps editors and captures working meanwhile.
+		const fetched = await this.session.receive.fetchChange(message, signal);
+
+		await this.session.enqueue(async () => {
+			const applied = await this.session.receive.applyChange(message, fetched);
+			if (!applied) {
+				this.needsReconcile = true;
+			}
+			this.reportStatus();
+			this.scheduleRemaining();
+		}, signal);
+	}
+
+	capture(path: string): Promise<void> {
+		return this.captureLocal(() => this.session.changes.capture(path));
+	}
+
+	captureDelete(path: string): Promise<void> {
+		return this.captureLocal(() => this.session.changes.delete(path));
+	}
+
+	captureRename(oldPath: string, path: string): Promise<void> {
+		return this.captureLocal(() => this.session.changes.rename(oldPath, path));
+	}
+
+	private captureLocal(work: () => Promise<void>): Promise<void> {
+		return this.session.enqueue(async () => {
+			await work();
+			this.schedule();
+		});
 	}
 
 	private editorChanged(file: LocalFile, doc: Y.Doc): void {
 		void this.session
 			.enqueue(async () => {
-				if (this.disposed || isExcluded(file.path, this.state.data.exclusions)) {
-					return;
-				}
-				// The document was replaced or deleted while this edit waited; the editor's save captures the text instead.
-				if (this.documents.get(file.id) !== doc) {
+				// The file was deleted or excluded, or its document replaced, while this edit waited.
+				// The text is not lost: a file the editor still saves is captured from the disk.
+				if (this.lifecycle.phase === "disposed" || this.editors.get(file.path) !== doc) {
 					return;
 				}
 
@@ -443,77 +400,31 @@ export class SyncEngine {
 			.catch((error: unknown) => this.state.emit("error", error));
 	}
 
-	private receive(message: ServerMessage): void {
-		if (message.type === "presence") {
-			try {
-				this.presence.receive(message);
-			} catch (error) {
-				this.failed(error);
-			}
-		} else if (message.type === "changed" || message.type === "text") {
-			const task = this.receiveChange(message);
-			this.incomingTasks.add(task);
-			void task.finally(() => this.incomingTasks.delete(task));
-		} else if (message.type === "r2") {
-			void this.session
-				.enqueue(async () => {
-					this.state.data.r2Revision = Math.max(this.state.data.r2Revision, message.revision);
-					await this.state.persist();
-					this.state.emitProgress();
-				})
-				.catch((error: unknown) => this.failed(error));
-		} else if (message.type === "settings") {
-			this.requestReconcile();
-		}
+	getDoc(path: string): Y.Doc | undefined {
+		return this.editors.get(path);
 	}
 
-	private async receiveChange(
-		message: Extract<ServerMessage, { type: "changed" | "text" }>,
-	): Promise<void> {
-		if (!this.active) {
-			return;
-		}
-		const generation = this.connection.generation;
-		try {
-			const local = this.state.data.files.find((file) => file.id === message.fileId);
-			let fetched: FetchedFile;
-			if (message.type === "text" && local) {
-				fetched = { file: message.file, content: { kind: "text", update: message.update } };
-			} else {
-				fetched = await this.session.receive.fetch(message.fileId);
-			}
-			await this.session.enqueue(async () => {
-				if (!this.isCurrent(generation)) {
-					return;
-				}
-				// Before initialization a path may still belong to an unmatched local file; the snapshot after it covers this change.
-				if (!this.state.data.initialized) {
-					this.requestReconcile();
-					return;
-				}
-				const pending = this.state.data.pending.filter(
-					(operation) => operation.fileId === message.fileId,
-				);
-				const textOnly = pending.every(isTextEdit);
-				if (pending.length > 0 && (message.type !== "text" || !textOnly)) {
-					this.requestReconcile();
-					return;
-				}
-				if (!isExcluded(fetched.file.path, this.state.data.exclusions)) {
-					const applied = await this.session.receive.run(fetched);
-					if (!applied) {
-						this.requestedReconcile += 1;
-					}
-				}
-				this.state.data.revision = Math.max(this.state.data.revision, message.revision);
-				await this.state.persist();
-				this.state.emitProgress();
-				this.schedulePending();
-			});
-		} catch (error) {
-			if (this.isCurrent(generation)) {
-				this.failed(error);
-			}
-		}
+	ensureDoc(path: string, attach: (doc: Y.Doc) => boolean): Promise<Y.Doc | undefined> {
+		return this.editors.attach(path, attach);
+	}
+
+	releaseDoc(doc: Y.Doc): void {
+		this.editors.release(doc);
+	}
+
+	getAwareness(doc: Y.Doc) {
+		return this.editors.awareness(doc);
+	}
+
+	setSelection(owner: object, doc: Y.Doc, anchor: number, head: number): void {
+		this.editors.setSelection(owner, doc, anchor, head);
+	}
+
+	clearSelection(owner: object): void {
+		this.presence.clearSelection(owner);
+	}
+
+	setDeviceName(name: string): void {
+		this.presence.setName(name);
 	}
 }

@@ -40,18 +40,21 @@ function setup() {
 	const snapshot = vi.spyOn(server.api, "snapshot").mockImplementation(readSnapshot);
 	const store = new IndexedDbStore(crypto.randomUUID());
 	const statuses: SyncStatus["phase"][] = [];
+	const onStatus = vi.fn((status: SyncStatus) => {
+		statuses.push(status.phase);
+	});
 	const engine = new SyncEngine({
 		deviceId: crypto.randomUUID(),
 		deviceName: "Test device",
 		vault,
 		api: server.api,
 		store,
-		onStatus: (status) => statuses.push(status.phase),
+		onStatus,
 		onConflict() {},
 		confirmInitial: async () => true,
 	});
 	engines.push(engine);
-	return { engine, server, vault, sockets, connect, snapshot, store, statuses };
+	return { engine, server, vault, sockets, connect, snapshot, store, statuses, onStatus };
 }
 
 // The serial queue is also used by editor loading, so awaiting it observes queued work
@@ -138,6 +141,121 @@ it("stops retrying when the server rejects the WebSocket", async () => {
 	await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
 	expect(connect).toHaveBeenCalledTimes(1);
 	expect(vi.getTimerCount()).toBe(0);
+});
+
+it("stays paused when a notification received just before pausing is handled afterwards", async () => {
+	const { engine, sockets, statuses } = setup();
+	await engine.start();
+
+	sockets[0]!.message({ type: "r2", revision: 7 });
+	engine.pause();
+	await settled(engine);
+
+	expect(statuses.at(-1)).toBe("paused");
+});
+
+it("stays paused when pausing while a received notification is being saved", async () => {
+	const { engine, sockets, statuses, store } = setup();
+	await engine.start();
+	let finishSaving!: () => void;
+	const saving = new Promise<void>((resolve) => {
+		finishSaving = resolve;
+	});
+	const save = vi.spyOn(store, "save").mockImplementationOnce(() => saving);
+
+	sockets[0]!.message({ type: "r2", revision: 7 });
+	await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+	engine.pause();
+	finishSaving();
+	await settled(engine);
+
+	expect(statuses.at(-1)).toBe("paused");
+});
+
+it("reports paused, not starting, when started while paused", async () => {
+	const { engine, statuses, connect } = setup();
+	engine.pause();
+	await engine.start();
+
+	expect(statuses.at(-1)).toBe("paused");
+	expect(connect).not.toHaveBeenCalled();
+});
+
+it("sends an operation again when its transfer on the previous connection fails after resuming", async () => {
+	const { engine, server, snapshot, statuses, store, vault } = setup();
+	await engine.start();
+	const snapshotsBeforeResume = snapshot.mock.calls.length;
+	let failTransfer!: (error: Error) => void;
+	const transfer = new Promise<never>((_resolve, reject) => {
+		failTransfer = reject;
+	});
+	const operate = vi.spyOn(server.api, "operate").mockImplementationOnce(() => transfer);
+	await vault.write("note.md", new TextEncoder().encode("local"));
+	await engine.capture("note.md");
+	await vi.advanceTimersByTimeAsync(50);
+	await vi.waitFor(() => expect(operate).toHaveBeenCalledOnce());
+
+	engine.pause();
+	const resuming = engine.resume();
+	await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(snapshotsBeforeResume + 1));
+	await settled(engine);
+	failTransfer(new Error("old connection failed"));
+	await resuming;
+
+	expect((await store.load())!.pending).toHaveLength(0);
+	expect(statuses).not.toContain("error");
+	expect(server.docs.size).toBe(1);
+	expect(operate.mock.calls[1]?.[0].opId).toBe(operate.mock.calls[0]?.[0].opId);
+});
+
+it.each<{ phase: SyncStatus["phase"]; error: Error | undefined }>([
+	{ phase: "paused", error: undefined },
+	{ phase: "offline", error: new ConnectionError("connection lost") },
+	{ phase: "error", error: new Error("revoked") },
+])("keeps reporting $phase with the new pending count after each local change", async (stopped) => {
+	const { engine, sockets, vault, onStatus } = setup();
+	await vault.write("note.md", new TextEncoder().encode("text"));
+	await engine.start();
+	if (stopped.error) {
+		sockets[0]!.disconnect(stopped.error);
+	} else {
+		engine.pause();
+	}
+	const expectLastStatus = (pending: number) => {
+		const status = onStatus.mock.lastCall![0];
+		expect(status).toMatchObject({ phase: stopped.phase, pending });
+		expect(status.error).toBe(stopped.error?.message);
+	};
+
+	const doc = (await engine.ensureDoc("note.md", () => true))!;
+	doc.getText("content").insert(4, "!");
+	await settled(engine);
+	expectLastStatus(1);
+
+	await vault.rename("note.md", "new.md");
+	await engine.captureRename("note.md", "new.md");
+	expectLastStatus(2);
+
+	await vault.remove("new.md");
+	await engine.captureDelete("new.md");
+	expectLastStatus(3);
+});
+
+it("waits for the reconnect backoff instead of reconnecting on each change made offline", async () => {
+	const { engine, server, vault, sockets, connect } = setup();
+	await engine.start();
+	server.offline = true;
+	sockets[0]!.disconnect(new ConnectionError("lost"));
+
+	await vault.write("note.md", new TextEncoder().encode("offline edit"));
+	await engine.capture("note.md");
+	await vi.advanceTimersByTimeAsync(999);
+	expect(connect).toHaveBeenCalledTimes(1);
+
+	server.offline = false;
+	await vi.advanceTimersByTimeAsync(1);
+	await vi.waitFor(() => expect(server.docs.size).toBe(1));
+	expect(connect).toHaveBeenCalledTimes(2);
 });
 
 it("stops retrying when authentication is rejected", async () => {

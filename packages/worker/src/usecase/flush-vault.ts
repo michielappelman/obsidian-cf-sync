@@ -1,5 +1,3 @@
-import { isExcluded } from "@cf-sync/protocol";
-
 import { FLUSH_INTERVAL_MS } from "../domain/vault-state";
 import type { StoredFile, VaultMeta } from "../domain/vault-state";
 import type { R2VaultArchive } from "../infra/r2-vault-archive";
@@ -10,13 +8,14 @@ import type { VaultWebhooks, WebhookNotification } from "../infra/vault-webhooks
 
 interface FlushSnapshot {
 	meta: VaultMeta;
-	files: StoredFile[];
-	paths: string[];
+	dirtyPaths: string[];
 	writes: StoredFile[];
+	deletedPaths: string[];
 }
 
 export class FlushVault {
 	constructor(
+		private readonly vaultId: string,
 		private readonly repository: VaultRepository,
 		private readonly sockets: VaultSockets,
 		private readonly archive: R2VaultArchive,
@@ -59,7 +58,7 @@ export class FlushVault {
 		await this.maintenance.complete("webhooks", null);
 		const meta = await this.repository.meta();
 
-		return { vaultId: meta.vaultId, revision: meta.revision };
+		return { vaultId: this.vaultId, revision: meta.revision };
 	}
 
 	private async takeSnapshot(): Promise<FlushSnapshot | null> {
@@ -71,25 +70,31 @@ export class FlushVault {
 
 		const meta = await this.repository.meta();
 		const files = await this.repository.files();
-		const paths = await this.repository.dirtyPaths();
+		const dirtyPaths = await this.repository.dirtyPaths();
+		const filesByPath = new Map(files.map((stored) => [stored.file.path, stored]));
 		const writes: StoredFile[] = [];
+		const deletedPaths: string[] = [];
 
-		for (const path of paths) {
-			const stored = files.find((item) => item.file.path === path);
+		// Exclusions are not checked: skipping a path excluded after a move was accepted
+		// would delete the old object without writing the new one.
+		for (const path of dirtyPaths) {
+			const stored = filesByPath.get(path);
 
-			if (stored && !isExcluded(path, meta.exclusions)) {
+			if (stored) {
 				writes.push(stored);
+			} else {
+				deletedPaths.push(path);
 			}
 		}
 
-		return { meta, files, paths, writes };
+		return { meta, dirtyPaths, writes, deletedPaths };
 	}
 
 	private async flush(snapshot: FlushSnapshot): Promise<void> {
-		const written = await this.writeFiles(snapshot.meta, snapshot.writes);
+		const written = await this.writeFiles(snapshot.writes);
 
 		if (written) {
-			await this.deleteFiles(snapshot.meta, snapshot.files, snapshot.paths);
+			await this.deleteFiles(snapshot.deletedPaths);
 		}
 
 		await this.serial(() => this.finish(snapshot, written));
@@ -99,7 +104,7 @@ export class FlushVault {
 		const { revision } = snapshot.meta;
 
 		if (written) {
-			await this.repository.markFlushed(revision, snapshot.paths);
+			await this.repository.markFlushed(revision, snapshot.dirtyPaths);
 			this.sockets.broadcast({ type: "r2", revision });
 		}
 
@@ -113,7 +118,7 @@ export class FlushVault {
 		await this.maintenance.complete("flush", Date.now() + FLUSH_INTERVAL_MS);
 	}
 
-	private async writeFiles(meta: VaultMeta, writes: StoredFile[]): Promise<boolean> {
+	private async writeFiles(writes: StoredFile[]): Promise<boolean> {
 		for (const stored of writes) {
 			const content = await this.serial(async () => {
 				const current = await this.repository.findFile(stored.file.id);
@@ -129,7 +134,7 @@ export class FlushVault {
 				return false;
 			}
 
-			await this.archive.write(meta.vaultId, stored.file.path, content);
+			await this.archive.write(this.vaultId, stored.file.path, content);
 		}
 
 		return true;
@@ -140,7 +145,6 @@ export class FlushVault {
 			return;
 		}
 
-		const meta = await this.repository.meta();
 		const files = await this.repository.files();
 		const referenced = new Set<string>();
 
@@ -150,18 +154,13 @@ export class FlushVault {
 			}
 		}
 
-		const nextExpiry = await this.archive.collectUnreferenced(meta.vaultId, referenced);
+		const nextExpiry = await this.archive.collectUnreferenced(this.vaultId, referenced);
 		await this.maintenance.complete("blobs", nextExpiry);
 	}
 
-	private async deleteFiles(meta: VaultMeta, files: StoredFile[], paths: string[]): Promise<void> {
+	private async deleteFiles(paths: string[]): Promise<void> {
 		for (const path of paths) {
-			const exists = files.some((item) => item.file.path === path);
-			const excluded = isExcluded(path, meta.exclusions);
-
-			if (!exists && !excluded) {
-				await this.archive.delete(meta.vaultId, path);
-			}
+			await this.archive.delete(this.vaultId, path);
 		}
 	}
 }

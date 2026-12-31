@@ -1,47 +1,20 @@
 import { digest } from "@cf-sync/protocol";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { SyncEngine } from "../src/sync/usecase/sync-engine";
 import { Store } from "./helpers/memory-store";
+import { useClients } from "./helpers/sync-client";
 import { Server } from "./helpers/sync-server";
 import { Vault } from "./helpers/sync-vault";
 
 const encode = (text: string) => new TextEncoder().encode(text);
-const engines: SyncEngine[] = [];
-
-afterEach(async () => {
-	for (const engine of engines.splice(0)) {
-		await engine.dispose();
-	}
-});
-
-function client(server: Server, vault: Vault, store = new Store()) {
-	const engine = new SyncEngine({
-		deviceId: crypto.randomUUID(),
-		deviceName: "Test device",
-		vault,
-		api: server.api,
-		store,
-		onStatus() {},
-		onConflict() {},
-		confirmInitial: async () => true,
-	});
-	engines.push(engine);
-
-	return engine;
-}
-
-async function stop(engine: SyncEngine) {
-	engines.splice(engines.indexOf(engine), 1);
-	await engine.dispose();
-}
+const clients = useClients();
 
 async function started() {
 	const server = new Server();
 	const vault = new Vault();
 	const store = new Store();
 	await vault.write("note.md", encode("base"));
-	const engine = client(server, vault, store);
+	const { engine } = clients.create(server, { vault, store });
 	await engine.start();
 	const remote = [...server.docs.values()][0]!;
 
@@ -98,7 +71,6 @@ describe("documents held by an editor", () => {
 	it("applies a remote update to the editor document without writing the file", async () => {
 		const { server, vault, store, engine, remote } = await started();
 		const doc = (await engine.ensureDoc("note.md", () => true))!;
-		// An unsaved editor edit leaves the file behind the document.
 		doc.getText("content").insert(0, "local ");
 		await vi.waitFor(() => {
 			expect(remote.doc.getText("content").toString()).toBe("local base");
@@ -140,6 +112,19 @@ describe("documents held by an editor", () => {
 		});
 	});
 
+	it("keeps writing remote edits to disk when attaching the editor throws", async () => {
+		const { server, vault, engine } = await started();
+		await expect(
+			engine.ensureDoc("note.md", () => {
+				throw new Error("editor detached");
+			}),
+		).rejects.toThrow("editor detached");
+
+		await editRemotely(server, 4, " remote");
+		await engine.syncNow();
+		expect(vault.text("note.md")).toBe("base remote");
+	});
+
 	it("removes a remotely deleted file whose editor has not saved its sent text", async () => {
 		const { server, vault, store, engine, remote } = await started();
 		const doc = (await engine.ensureDoc("note.md", () => true))!;
@@ -157,6 +142,50 @@ describe("documents held by an editor", () => {
 		});
 	});
 
+	it("removes a remotely deleted file whose editor only showed another device's edit", async () => {
+		const { server, vault, engine, remote } = await started();
+		const doc = (await engine.ensureDoc("note.md", () => true))!;
+		await editRemotely(server, 4, " remote");
+		await engine.syncNow();
+		expect(doc.getText("content").toString()).toBe("base remote");
+		const sent = server.operations.length;
+
+		server.docs.delete(remote.file.id);
+		server.revision++;
+		await engine.syncNow();
+
+		expect(await vault.exists("note.md")).toBe(false);
+		expect(server.operations).toHaveLength(sent);
+	});
+
+	it("keeps text typed while another remotely deleted file is being removed", async () => {
+		const server = new Server();
+		const vault = new Vault();
+		await vault.write("first.md", encode("first"));
+		await vault.write("second.md", encode("second"));
+		const { engine } = clients.create(server, { vault });
+		await engine.start();
+		const doc = (await engine.ensureDoc("second.md", () => true))!;
+		const second = [...server.docs.values()].find(({ file }) => file.path === "second.md")!;
+
+		server.docs.clear();
+		server.revision++;
+		const remove = vault.remove.bind(vault);
+		vault.remove = async (path) => {
+			if (path === "first.md") {
+				doc.getText("content").insert(6, " typed");
+			}
+			await remove(path);
+		};
+		await engine.syncNow();
+
+		expect(await vault.exists("first.md")).toBe(false);
+		expect(await vault.exists("second.md")).toBe(true);
+		await vi.waitFor(() => {
+			expect(server.operations.at(-1)).toMatchObject({ type: "edit", fileId: second.file.id });
+		});
+	});
+
 	it("restores sent editor text that was never saved before a restart", async () => {
 		const { server, vault, store, engine, remote } = await started();
 		const doc = (await engine.ensureDoc("note.md", () => true))!;
@@ -165,12 +194,11 @@ describe("documents held by an editor", () => {
 			expect(remote.doc.getText("content").toString()).toBe("base unsaved");
 			expect(store.state!.pending).toHaveLength(0);
 		});
-		await stop(engine);
+		await clients.stop(engine);
 
 		expect(vault.text("note.md")).toBe("base");
 
-		const next = client(server, vault, store);
-		await next.start();
+		await clients.create(server, { vault, store }).engine.start();
 
 		expect(vault.text("note.md")).toBe("base unsaved");
 		expect(remote.doc.getText("content").toString()).toBe("base unsaved");

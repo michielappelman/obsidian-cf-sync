@@ -7,14 +7,23 @@ import type {} from "../../i18next";
 
 export const en = {
 	invalidCallback: "Invalid OAuth callback",
-	heading: "Return to Obsidian",
-	openObsidian: "Open Obsidian to finish signing in",
+	heading: "Copy the login code",
+	instructions: "Paste this code into CF Sync in Obsidian or the CLI to finish logging in.",
+	copy: "Copy",
+	copied: "Copied",
+	failedHeading: "Login failed",
+	failedInstructions: "Start the login again from Obsidian or the CLI.",
 } as const;
 
 const ja = {
 	invalidCallback: "無効な OAuth コールバックです",
-	heading: "Obsidian に戻る",
-	openObsidian: "Obsidian を開いてログインを完了する",
+	heading: "ログインコードをコピー",
+	instructions:
+		"このコードを Obsidian の CF Sync または CLI に貼り付けて、ログインを完了してください。",
+	copy: "コピー",
+	copied: "コピーしました",
+	failedHeading: "ログインできませんでした",
+	failedInstructions: "Obsidian または CLI からログインをやり直してください。",
 } satisfies Record<keyof typeof en, string>;
 
 const resources = { en: { callback: en }, ja: { callback: ja } };

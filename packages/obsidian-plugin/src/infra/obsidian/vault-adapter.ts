@@ -33,7 +33,7 @@ export class ObsidianVault implements VaultPort {
 		const file = this.vault.getAbstractFileByPath(path);
 
 		if (!(file instanceof TFile)) {
-			throw new Error(t(($) => $.errors.fileMissing, { path: path }));
+			throw new TypeError(t(($) => $.errors.fileMissing, { path: path }));
 		}
 
 		return new Uint8Array(await this.vault.readBinary(file));
@@ -71,7 +71,7 @@ export class ObsidianVault implements VaultPort {
 		}
 
 		if (!(existing instanceof TFile)) {
-			throw new Error(t(($) => $.errors.folderCollision, { path: path }));
+			throw new TypeError(t(($) => $.errors.folderCollision, { path: path }));
 		}
 
 		await this.events.expectContent({ type: "modify", path, digest: await digest(bytes) }, () =>
@@ -174,7 +174,7 @@ export class ObsidianVault implements VaultPort {
 		}
 
 		if (!(file instanceof TFile)) {
-			throw new Error(t(($) => $.errors.notFile, { path: path }));
+			throw new TypeError(t(($) => $.errors.notFile, { path: path }));
 		}
 
 		await this.events.expectFileOperation({ type: "delete", file, path }, () =>
@@ -186,7 +186,7 @@ export class ObsidianVault implements VaultPort {
 		const file = this.vault.getAbstractFileByPath(oldPath);
 
 		if (!(file instanceof TFile)) {
-			throw new Error(t(($) => $.errors.fileMissing, { path: oldPath }));
+			throw new TypeError(t(($) => $.errors.fileMissing, { path: oldPath }));
 		}
 
 		await this.parents(newPath);

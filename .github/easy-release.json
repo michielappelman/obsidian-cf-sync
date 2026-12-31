@@ -1,5 +1,5 @@
 {
-	"packageFiles": ["package.json", "packages/*/package.json", "manifest.json"],
+	"packageFiles": ["package.json", "packages/*/package.json"],
 	"tagPrefix": "",
-	"updateCommand": "pnpm format"
+	"updateCommand": "node packages/obsidian-plugin/scripts/update-manifest-version.mjs && pnpm format"
 }

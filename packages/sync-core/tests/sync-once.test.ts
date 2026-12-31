@@ -181,6 +181,22 @@ describe("HTTP batch synchronization", () => {
 		expect(next.vault.text("note.md")).toBe("hello");
 	});
 
+	it("releases the stored copy of an attachment adopted from an identical initial file", async () => {
+		const server = new Server();
+		const api = { ...server.api, ...withAttachments(server).api };
+		const image = new Uint8Array([1, 2, 3]);
+		const first = { vault: new Vault(), store: new Store(), api };
+		await first.vault.write("image.png", image);
+		await new SyncOnce(first).run();
+		const next = { vault: new Vault(), store: new Store(), api };
+		await next.vault.write("image.png", image);
+
+		expect(await new SyncOnce(next).run()).toMatchObject({ pending: 0, conflicts: [] });
+
+		const storedAttachments = [...next.store.data.keys()].filter((key) => key.startsWith("blob:"));
+		expect(storedAttachments).toEqual([]);
+	});
+
 	it("does not report downloads for an identical initial directory", async () => {
 		const server = new Server();
 		const first = { vault: new Vault(), store: new Store(), api: server.api };

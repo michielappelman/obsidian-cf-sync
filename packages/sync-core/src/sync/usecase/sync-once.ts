@@ -3,7 +3,7 @@ import type { FileRecord } from "@cf-sync/protocol";
 import { DocumentNotFoundError } from "../../domain/document-not-found-error";
 import type { SyncResult } from "../domain/sync-result";
 import { needsReceive } from "../service/snapshot-state";
-import { SendPending } from "./send-pending";
+import type { SendPending } from "./send-pending";
 import type { SyncOnceOptions } from "./sync-once-options";
 import { SyncSession, batchHooks } from "./sync-session";
 
@@ -15,14 +15,7 @@ export class SyncOnce {
 
 	constructor(private readonly options: SyncOnceOptions) {
 		this.session = new SyncSession(options, batchHooks(this.conflicts));
-		this.sender = new SendPending(
-			this.session.state,
-			options.api,
-			this.session.documents,
-			(work) => this.session.enqueue(work),
-			(operation) => options.api.operate(operation),
-			() => {},
-		);
+		this.sender = this.session.createSender((operation) => options.api.operate(operation));
 	}
 
 	async run(): Promise<SyncResult> {
@@ -51,13 +44,13 @@ export class SyncOnce {
 	private async synchronize(): Promise<boolean> {
 		const { state, reconcile } = this.session;
 
-		await this.sender.run(() => true);
+		await this.sender.run();
 
 		const snapshot = await this.options.api.snapshot();
 		const filesBefore = JSON.stringify(state.data.files);
 
 		try {
-			await reconcile.run(snapshot, () => true);
+			await reconcile.run(snapshot);
 		} catch (error) {
 			if (this.retriesWithNewSnapshot(error, snapshot.revision)) {
 				return true;

@@ -9,7 +9,7 @@ import type { RemoteValues } from "./settings/remote-settings";
 import { statusText } from "./status";
 
 export class SyncSettingsTab extends PluginSettingTab {
-	private readonly remote: RemoteValues;
+	private remote: RemoteValues;
 
 	constructor(
 		app: App,
@@ -21,7 +21,7 @@ export class SyncSettingsTab extends PluginSettingTab {
 	}
 
 	override hide() {
-		this.clearRemoteValues();
+		this.discardRemoteValues();
 		super.hide();
 	}
 
@@ -43,11 +43,12 @@ export class SyncSettingsTab extends PluginSettingTab {
 					},
 					{
 						name: t(($) => $.ui.deviceName),
+						desc: t(($) => $.ui.deviceId, { id: this.controller.config.deviceId }),
 						render: (setting) => this.renderDeviceName(setting),
 					},
 					{
 						name: t(($) => $.ui.authentication),
-						desc: t(($) => $.ui.authenticationDescription),
+						desc: this.authenticationDescription(),
 						render: (setting) => this.renderAuthenticationSettings(setting),
 					},
 					{
@@ -69,11 +70,23 @@ export class SyncSettingsTab extends PluginSettingTab {
 			},
 		];
 
-		if (this.controller.config.server && this.controller.config.auth.tokens) {
+		if (this.isLoggedIn()) {
 			definitions.push(...this.remoteSettingDefinitions());
 		}
 
 		return definitions;
+	}
+
+	private isLoggedIn(): boolean {
+		return Boolean(this.controller.config.server && this.controller.config.auth.tokens);
+	}
+
+	private authenticationDescription(): string {
+		if (this.isLoggedIn()) {
+			return t(($) => $.ui.loggedIn);
+		}
+
+		return t(($) => $.ui.loggedOut);
 	}
 
 	private remoteSettingDefinitions() {
@@ -87,13 +100,13 @@ export class SyncSettingsTab extends PluginSettingTab {
 	}
 
 	private refresh() {
-		this.clearRemoteValues();
+		this.discardRemoteValues();
 		this.update();
 	}
 
-	private clearRemoteValues() {
-		this.remote.devices.clear();
-		this.remote.snapshot.clear();
+	private discardRemoteValues() {
+		// Replaced rather than emptied: a request still in flight would fill the old values back in.
+		this.remote = remoteValues(this.controller);
 	}
 
 	private renderDeviceName(setting: Setting) {
@@ -133,17 +146,29 @@ export class SyncSettingsTab extends PluginSettingTab {
 	}
 
 	private renderAuthenticationSettings(setting: Setting) {
-		setting
-			.addButton((button) =>
-				button.setButtonText(t(($) => $.ui.loginInBrowser)).onClick(() => {
-					void this.controller.run(() => this.controller.login());
-				}),
-			)
-			.addButton((button) =>
+		if (this.isLoggedIn()) {
+			setting.addButton((button) =>
 				button.setButtonText(t(($) => $.ui.logout)).onClick(() => {
-					void this.controller.run(() => this.controller.logout());
+					void this.controller.run(async () => {
+						await this.controller.logout();
+						this.refresh();
+					});
 				}),
 			);
+			return;
+		}
+
+		setting.addButton((button) =>
+			button
+				.setButtonText(t(($) => $.ui.loginInBrowser))
+				.setCta()
+				.onClick(() => {
+					void this.controller.run(async () => {
+						await this.controller.login();
+						this.refresh();
+					});
+				}),
+		);
 	}
 
 	private renderSyncSettings(setting: Setting) {

@@ -19,7 +19,9 @@ export function collaborationExtension(doc: Y.Doc, awareness?: Awareness): Exten
 
 	return [
 		yCollab(doc.getText("content"), awareness, { undoManager }),
-		EditorView.theme({ ".cm-ySelectionInfo": { opacity: "1" } }),
+		EditorView.theme({
+			".cm-ySelectionInfo": { opacity: "1", fontFamily: "var(--font-interface)" },
+		}),
 		EditorState.transactionExtender.of(() => ({ annotations: Transaction.addToHistory.of(false) })),
 		Prec.highest(keymap.of(yUndoManagerKeymap)),
 		Prec.highest(

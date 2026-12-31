@@ -19,6 +19,7 @@ export class Server {
 	operations: Operation[] = [];
 	failAfterSave = false;
 	offline = false;
+	exclusions: string[] = [];
 
 	api: ApiPort = {
 		snapshot: () => {
@@ -29,7 +30,7 @@ export class Server {
 			return Promise.resolve({
 				revision: this.revision,
 				r2Revision: this.revision,
-				exclusions: [],
+				exclusions: [...this.exclusions],
 				files: [...this.docs.values()].map(({ file }) => structuredClone(file)),
 			});
 		},

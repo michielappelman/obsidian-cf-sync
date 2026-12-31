@@ -8,6 +8,7 @@ import type { IncomingWrite } from "../domain/sync-state";
 import type { StoredData } from "../ports/sync-store";
 import type { VaultPort } from "../ports/vault-port";
 import type { Documents } from "../service/documents";
+import { isDeleting } from "../service/pending-operations";
 import type { SyncState } from "../service/sync-state";
 import type { LocalChanges } from "./local-changes";
 
@@ -68,7 +69,7 @@ export class RecoverIncoming {
 		const recoveryPath = conflictPath(incoming.file.path, crypto.randomUUID());
 		await this.vault.write(recoveryPath, bytes);
 		await this.changes.capture(recoveryPath);
-		const recovered = this.state.data.files.find((file) => file.path === recoveryPath)!;
+		const recovered = this.state.fileAt(recoveryPath)!;
 		this.state.reportConflict(
 			{ ...incoming.file, ...recovered, size: bytes.length, conflict: true },
 			message,
@@ -81,10 +82,7 @@ export class RecoverIncoming {
 			await this.receivedBytes(),
 			t(($) => $.sync.deletedRecovered),
 		);
-		const deleting = this.state.data.pending.some(
-			(operation) => operation.fileId === incoming.file.id && operation.type === "delete",
-		);
-		if (!deleting) {
+		if (!isDeleting(this.state.data, incoming.file.id)) {
 			this.state.data.pending.push({
 				type: "delete",
 				opId: crypto.randomUUID(),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { discoverAuthorizationServer } from "../src/infra/auth/oauth-discovery";
+import { discoverAuthorizationServer } from "../src/auth/infra/oauth-discovery";
 import type { HttpRequest, HttpResponse, Transport } from "../src/infra/http/transport";
 
 const origin = "https://sync.example.com";

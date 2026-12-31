@@ -9,7 +9,7 @@ import { SyncOnce } from "@cf-sync/sync-core/sync/usecase/sync-once";
 import type { SyncOnceOptions } from "@cf-sync/sync-core/sync/usecase/sync-once-options";
 
 import { normalizeServerUrl } from "../domain/binding";
-import { resolveCredentials } from "../infra/config/credentials";
+import { resolveAuthorization } from "../infra/config/credentials";
 import { FileVault } from "../infra/fs/vault-adapter";
 import { metadataName, readBinding, validateMetadata } from "../infra/fs/vault-binding";
 import { serverConnection } from "../infra/http/server-connection";
@@ -46,8 +46,8 @@ async function withVault<T>(
 		const binding = await readBinding(metadata);
 		assertSameServer(binding.serverUrl, env["CF_SYNC_SERVER_URL"]);
 
-		const credentials = await resolveCredentials(binding.serverUrl, env);
-		const server = serverConnection(binding.serverUrl, credentials);
+		const authorization = await resolveAuthorization(binding.serverUrl, env);
+		const server = serverConnection(binding.serverUrl, authorization);
 		const api = new VaultApi(server, binding.deviceId, binding.vaultId);
 		const store = new SqliteStore(join(metadata, "state.sqlite"), dryRun);
 

@@ -1,0 +1,36 @@
+diff --git a/dist/y-codemirror.cjs b/dist/y-codemirror.cjs
+index 718a0404ce9a93fa2ea98882713f2617209ecf51..85c71958e79547a57026b75b16c8e5c963935a7c 100644
+--- a/dist/y-codemirror.cjs
++++ b/dist/y-codemirror.cjs
+@@ -314,11 +314,11 @@ class YRemoteCaretWidget extends cmView__namespace.WidgetType {
+   }
+ 
+   eq (widget) {
+-    return widget.color === this.color
++    return widget.color === this.color && widget.name === this.name
+   }
+ 
+   compare (widget) {
+-    return widget.color === this.color
++    return widget.color === this.color && widget.name === this.name
+   }
+ 
+   updateDOM () {
+diff --git a/src/y-remote-selections.js b/src/y-remote-selections.js
+index d838a96a1740e1cf8a457695b3b220e60af5de64..823a4e914f5ac5431e74f0cc8cc5fccbe15c0cd7 100644
+--- a/src/y-remote-selections.js
++++ b/src/y-remote-selections.js
+@@ -100,11 +100,11 @@ class YRemoteCaretWidget extends cmView.WidgetType {
+   }
+ 
+   eq (widget) {
+-    return widget.color === this.color
++    return widget.color === this.color && widget.name === this.name
+   }
+ 
+   compare (widget) {
+-    return widget.color === this.color
++    return widget.color === this.color && widget.name === this.name
+   }
+ 
+   updateDOM () {

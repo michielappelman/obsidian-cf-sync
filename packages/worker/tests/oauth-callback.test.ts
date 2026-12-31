@@ -12,18 +12,18 @@ app.get("/oauth/callback", jsxRenderer(), oauthCallback);
 
 describe("OAuth callback", () => {
 	it.each([
-		[undefined, "en", "Return to Obsidian", "Open Obsidian to finish signing in"],
-		["en-US", "en", "Return to Obsidian", "Open Obsidian to finish signing in"],
-		["fr-FR", "en", "Return to Obsidian", "Open Obsidian to finish signing in"],
-		["ja", "ja", "Obsidian に戻る", "Obsidian を開いてログインを完了する"],
-		["ja-JP", "ja", "Obsidian に戻る", "Obsidian を開いてログインを完了する"],
-		["JA-jp", "ja", "Obsidian に戻る", "Obsidian を開いてログインを完了する"],
-		["fr-FR,ja;q=0.8", "ja", "Obsidian に戻る", "Obsidian を開いてログインを完了する"],
-		["en;q=0.5,ja-JP;q=0.9", "ja", "Obsidian に戻る", "Obsidian を開いてログインを完了する"],
-		["ja;q=0.3,en-US;q=0.9", "en", "Return to Obsidian", "Open Obsidian to finish signing in"],
-		["ja;q=0,en;q=0.5", "en", "Return to Obsidian", "Open Obsidian to finish signing in"],
-		["ja;q=0", "en", "Return to Obsidian", "Open Obsidian to finish signing in"],
-	])("ブラウザの言語設定 %s で %s を表示する", async (language, locale, heading, link) => {
+		[undefined, "en", "Copy the login code", "Copy"],
+		["en-US", "en", "Copy the login code", "Copy"],
+		["fr-FR", "en", "Copy the login code", "Copy"],
+		["ja", "ja", "ログインコードをコピー", "コピー"],
+		["ja-JP", "ja", "ログインコードをコピー", "コピー"],
+		["JA-jp", "ja", "ログインコードをコピー", "コピー"],
+		["fr-FR,ja;q=0.8", "ja", "ログインコードをコピー", "コピー"],
+		["en;q=0.5,ja-JP;q=0.9", "ja", "ログインコードをコピー", "コピー"],
+		["ja;q=0.3,en-US;q=0.9", "en", "Copy the login code", "Copy"],
+		["ja;q=0,en;q=0.5", "en", "Copy the login code", "Copy"],
+		["ja;q=0", "en", "Copy the login code", "Copy"],
+	])("ブラウザの言語設定 %s で %s を表示する", async (language, locale, heading, copy) => {
 		const headers = new Headers();
 
 		if (language !== undefined) {
@@ -38,8 +38,7 @@ describe("OAuth callback", () => {
 		expect(response.status).toBe(200);
 		expect(html).toContain(`<html lang="${locale}">`);
 		expect(html).toContain(`<h1>${heading}</h1>`);
-		expect(html).toContain(`>${link}</a>`);
-		expect(html).toContain('href="obsidian://cf-sync-auth?code=auth-code&amp;state=request-state"');
+		expect(html).toContain(`>${copy}</button>`);
 	});
 
 	it("日本語のブラウザでは不足した callback のエラーも日本語で表示する", async () => {
@@ -75,26 +74,29 @@ describe("OAuth callback", () => {
 			concurrentApp.request("/", { headers: { "Accept-Language": "en" } }),
 		]);
 
-		expect(await japanese.text()).toBe("Obsidian に戻る");
-		expect(await english.text()).toBe("Return to Obsidian");
+		expect(await japanese.text()).toBe("ログインコードをコピー");
+		expect(await english.text()).toBe("Copy the login code");
 	});
 
-	it("認可コードとstateをObsidianへ渡し、キャッシュとリファラーを禁止する", async () => {
+	it("認可コードとstateをログインコードとして表示し、キャッシュとリファラーを禁止する", async () => {
 		const response = await app.request("/oauth/callback?code=auth-code&state=request-state");
 		const html = await response.text();
+		const policy = response.headers.get("Content-Security-Policy") ?? "";
+		const nonce = /script-src 'nonce-([^']+)'/u.exec(policy)?.[1];
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get("Content-Type")).toContain("text/html");
 		expect(response.headers.get("Cache-Control")).toBe("no-store");
 		expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
-		expect(response.headers.get("Content-Security-Policy")).toBe(
-			"default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+		expect(policy).toBe(
+			`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`,
 		);
 		expect(html).toMatch(/^<!DOCTYPE html>/iu);
-		expect(html).toContain('href="obsidian://cf-sync-auth?code=auth-code&amp;state=request-state"');
+		expect(html).toContain(">auth-code#request-state</textarea>");
+		expect(html).toContain(`<script nonce="${nonce}">`);
 	});
 
-	it("OAuthエラーの詳細をURLエンコードして渡す", async () => {
+	it("OAuthエラーはログインコードを出さずに、エスケープして表示する", async () => {
 		const query = new URLSearchParams({
 			state: "request-state",
 			error: "access_denied",
@@ -105,22 +107,24 @@ describe("OAuth callback", () => {
 		const html = await response.text();
 
 		expect(response.status).toBe(200);
-		expect(html).toContain("error=access_denied&amp;error_description=");
-		expect(html).toContain(
-			new URLSearchParams({ error_description: '拒否 & "<script>alert(1)</script>' }).toString(),
-		);
-		expect(html).not.toContain("<script>");
-		expect(html).not.toContain("redirect_uri");
+		expect(html).toContain("<h1>Login failed</h1>");
+		expect(html).toContain("<code>access_denied</code>");
+		expect(html).toContain("拒否 &amp; &quot;&lt;script&gt;alert(1)&lt;/script&gt;");
+		expect(html).not.toContain("<script");
+		expect(html).not.toContain("<textarea");
 		expect(html).not.toContain("untrusted.invalid");
 	});
 
-	it.each(["code=auth-code", "state=request-state", "state=&error=access_denied"])(
-		"不足したcallbackパラメーターを拒否する: %s",
-		async (query) => {
-			const response = await app.request(`/oauth/callback?${query}`);
+	it.each([
+		"code=auth-code",
+		"state=request-state",
+		"code=&state=request-state",
+		"error=access_denied",
+		"state=&error=access_denied",
+	])("不足したcallbackパラメーターを拒否する: %s", async (query) => {
+		const response = await app.request(`/oauth/callback?${query}`);
 
-			expect(response.status).toBe(400);
-			expect(await response.text()).toBe("Invalid OAuth callback");
-		},
-	);
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe("Invalid OAuth callback");
+	});
 });

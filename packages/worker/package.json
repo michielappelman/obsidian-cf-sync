@@ -1,6 +1,6 @@
 {
 	"name": "@cf-sync/worker",
-	"version": "0.3.2",
+	"version": "0.4.0",
 	"private": true,
 	"license": "MIT",
 	"type": "module",
@@ -15,13 +15,13 @@
 		"@cf-sync/protocol": "workspace:*",
 		"hono": "catalog:",
 		"i18next": "catalog:",
-		"jose": "6.2.12",
+		"jose": "6.3.1",
 		"js-base64": "catalog:",
 		"valibot": "catalog:",
 		"yjs": "catalog:"
 	},
 	"devDependencies": {
-		"cf": "1.0.0-beta.30",
-		"wrangler": "4.160.1"
+		"cf": "1.4.0",
+		"wrangler": "4.172.1"
 	}
 }

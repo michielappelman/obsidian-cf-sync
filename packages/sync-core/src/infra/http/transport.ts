@@ -1,7 +1,4 @@
-import type {
-	HttpRequest as ServerRequest,
-	HttpResponse as ServerResponse,
-} from "@cf-sync/sync-core/infra/http/http-client";
+import type { HttpRequest as ServerRequest, HttpResponse as ServerResponse } from "./http-client";
 
 export interface HttpRequest extends Omit<ServerRequest, "headers"> {
 	headers?: ServerRequest["headers"];

@@ -30,10 +30,10 @@ export class FileVault implements VaultPort {
 			const entry = entries?.find((candidate) => candidate.name === part);
 
 			if (index === parts.length - 1) {
-				return entry?.isFile() === true;
+				return entry?.isFile() ?? false;
 			}
 
-			if (entry?.isDirectory() !== true) {
+			if (!(entry?.isDirectory() ?? false)) {
 				return false;
 			}
 

@@ -40,7 +40,7 @@ function setup() {
 
 it("accepts only the response for the outstanding durable operation ID", async () => {
 	const { connection, receivers, operation, result, send } = setup();
-	await connection.connect();
+	await connection.connect(connection.signal);
 	let completed = false;
 	const pending = connection.operate(operation).then((value) => {
 		completed = true;
@@ -56,12 +56,12 @@ it("accepts only the response for the outstanding durable operation ID", async (
 
 it("rejects an unacknowledged operation on disconnect and ignores late responses after reconnect", async () => {
 	const { connection, receivers, operation, result } = setup();
-	await connection.connect();
+	await connection.connect(connection.signal);
 	const first = connection.operate(operation);
 	const rejected = first.catch((error: unknown) => error);
 	connection.disconnect();
 	expect(await rejected).toBeInstanceOf(ConnectionError);
-	await connection.connect();
+	await connection.connect(connection.signal);
 	let completed = false;
 	const retry = connection.operate(operation).then((value) => {
 		completed = true;
@@ -76,7 +76,7 @@ it("rejects an unacknowledged operation on disconnect and ignores late responses
 
 it("distinguishes permanent operation rejection from transient persistence failures", async () => {
 	const { connection, receivers, operation } = setup();
-	await connection.connect();
+	await connection.connect(connection.signal);
 	for (const retryable of [false, true]) {
 		const pending = connection.operate(operation);
 		const rejected = pending.catch((error: unknown) => error);
@@ -95,7 +95,7 @@ it("distinguishes permanent operation rejection from transient persistence failu
 it("times out a lost acknowledgement so the persisted operation can be retried", async () => {
 	vi.useFakeTimers();
 	const { connection, operation } = setup();
-	await connection.connect();
+	await connection.connect(connection.signal);
 	const pending = connection.operate(operation);
 	const rejected = pending.catch((error: unknown) => error);
 	await vi.advanceTimersByTimeAsync(15_000);

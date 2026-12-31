@@ -68,7 +68,7 @@ describe("maintenance deadlines", () => {
 		state.data.set("maintenance:blobs", Date.now() - 1);
 		const maintenance = maintenanceFor(state);
 		const repository = {
-			meta: async () => ({ vaultId: "vault", revision: 0, r2Revision: 0, exclusions: [] }),
+			meta: async () => ({ revision: 0, r2Revision: 0, exclusions: [] }),
 			files: async () => [],
 		} as unknown as VaultRepository;
 		const sockets = socketsMock();
@@ -79,6 +79,7 @@ describe("maintenance deadlines", () => {
 				.mockResolvedValue(null),
 		} as unknown as R2VaultArchive;
 		const flush = new FlushVault(
+			"vault",
 			repository,
 			sockets,
 			archive,
@@ -156,7 +157,7 @@ it("keeps an idle socket open beyond fifteen minutes and closes it when its devi
 });
 
 it("loads one document at a time when flushing a vault with many dirty notes", async () => {
-	const meta = { vaultId: "vault", revision: 160, r2Revision: 0, exclusions: [] };
+	const meta = { revision: 160, r2Revision: 0, exclusions: [] };
 	const files = Array.from({ length: 160 }, (_, index) => ({
 		file: { id: String(index), path: `${index}.md`, revision: index + 1 },
 		chunks: 1,
@@ -187,6 +188,7 @@ it("loads one document at a time when flushing a vault with many dirty notes", a
 	const state = storage();
 	state.data.set("maintenance:flush", Date.now() - 1);
 	const flush = new FlushVault(
+		"vault",
 		repository,
 		socketsMock(),
 		archive,

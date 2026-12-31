@@ -65,10 +65,10 @@ export class EditorBinding {
 			return;
 		}
 
-		const oldDoc = this.doc;
-		this.doc = undefined;
+		// The document stays recorded until the dispatch succeeds, so destroy() still releases it.
 		this.view.dispatch({ effects: this.slot.reconfigure([]) });
-		this.boundEngine?.releaseDoc(oldDoc);
+		this.boundEngine?.releaseDoc(this.doc);
+		this.doc = undefined;
 		this.boundEngine = undefined;
 	}
 
@@ -99,14 +99,15 @@ export class EditorBinding {
 			return false;
 		}
 
-		this.doc = doc;
-		this.boundEngine = engine;
 		this.view.dispatch({
 			effects: this.slot.reconfigure([
 				collaborationExtension(doc, engine.getAwareness(doc)),
 				presenceExtension(doc, engine),
 			]),
 		});
+		// Set after the dispatch: if it throws, this pane never bound the document and must not release it.
+		this.doc = doc;
+		this.boundEngine = engine;
 
 		return true;
 	}

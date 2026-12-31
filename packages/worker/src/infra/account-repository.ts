@@ -2,9 +2,6 @@ import type { Device, VaultInfo } from "@cf-sync/protocol";
 
 import { ApplicationError } from "../domain/errors";
 
-// Records written before device deletion replaced revocation may still carry revoked: true.
-type StoredDevice = Device & { revoked?: boolean };
-
 export class AccountRepository {
 	constructor(private readonly storage: DurableObjectStorage) {}
 
@@ -23,15 +20,15 @@ export class AccountRepository {
 	}
 
 	async devices(): Promise<Device[]> {
-		const devices = await this.storage.list<StoredDevice>({ prefix: "device:" });
+		const devices = await this.storage.list<Device>({ prefix: "device:" });
 
-		return [...devices.values()].filter(isActive).map(({ id, name }) => ({ id, name }));
+		return [...devices.values()];
 	}
 
 	async assertDevice(id: string): Promise<void> {
-		const device = await this.storage.get<StoredDevice>(`device:${id}`);
+		const device = await this.storage.get<Device>(`device:${id}`);
 
-		if (!device || !isActive(device)) {
+		if (!device) {
 			throw new ApplicationError("forbidden", "Unknown device");
 		}
 	}
@@ -59,8 +56,4 @@ export class AccountRepository {
 	async saveVault(vault: VaultInfo): Promise<void> {
 		await this.storage.put(`vault:${vault.id}`, vault);
 	}
-}
-
-function isActive(device: StoredDevice): boolean {
-	return device.revoked !== true;
 }

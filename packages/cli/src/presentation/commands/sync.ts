@@ -1,11 +1,10 @@
-import { defineCommand } from "citty";
-
 import { planSynchronization, synchronizeVault } from "../../usecase/synchronize-vault";
+import { defineAction } from "../action";
 import type { CliContext } from "../context";
 import { formatPlan, formatSyncResult, syncExitCode, writeOutput } from "../output";
 
 export function createSyncCommand(context: CliContext) {
-	return defineCommand({
+	return defineAction(context, {
 		meta: { name: "sync", description: "Perform one bidirectional synchronization" },
 		args: {
 			directory: { type: "positional", description: "Local Vault directory", default: "." },
@@ -13,7 +12,7 @@ export function createSyncCommand(context: CliContext) {
 			"dry-run": { type: "boolean", description: "Show planned changes without applying them" },
 		},
 		async run({ args }) {
-			if (args["dry-run"] === true) {
+			if (args["dry-run"] ?? false) {
 				const plan = await planSynchronization(args.directory, context.env);
 
 				writeOutput(context, args.json, { dryRun: true, ...plan }, formatPlan(plan));

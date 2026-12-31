@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { mount } from "hono/mount";
 
 import worker from "../../packages/worker/src/index";
 import { Vault } from "../../packages/worker/src/infra/durable-objects/vault";
@@ -60,6 +61,6 @@ app.post("/test/vaults/:vaultId/echo-json", async (c) => {
 	return new Response(stream, { headers: { "Content-Type": "application/json" } });
 });
 
-app.mount("/", worker.fetch);
+app.all("/*", mount(worker.fetch));
 
 export default app;

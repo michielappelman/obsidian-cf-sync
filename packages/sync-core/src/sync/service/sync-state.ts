@@ -2,8 +2,9 @@ import { isExcluded } from "@cf-sync/protocol";
 import type { FileRecord } from "@cf-sync/protocol";
 
 import { t } from "../../i18n";
-import type { LocalState, SyncStatus } from "../domain/sync-state";
+import type { LocalFile, LocalState, SyncStatus } from "../domain/sync-state";
 import type { StoredData, SyncStore } from "../ports/sync-store";
+import { isDeleting } from "./pending-operations";
 
 export class SyncState {
 	data: LocalState = {
@@ -25,19 +26,26 @@ export class SyncState {
 	) {}
 
 	async load(): Promise<void> {
-		const stored: LocalState | LegacyLocalState | undefined = await this.store.load();
-		if (!stored) {
-			return;
-		}
-
-		if (!isLegacy(stored)) {
+		const stored = await this.store.load();
+		if (stored) {
 			this.data = stored;
-
-			return;
 		}
+	}
 
-		this.data = upgradeLegacy(stored);
-		await this.persist();
+	// A file whose deletion is still queued keeps its record until the server accepts it, but no longer owns its path.
+	liveFiles(): LocalFile[] {
+		const deletions = this.data.pending.filter((operation) => operation.type === "delete");
+		const deleting = new Set(deletions.map((operation) => operation.fileId));
+
+		return this.data.files.filter((file) => !deleting.has(file.id));
+	}
+
+	fileAt(path: string): LocalFile | undefined {
+		return this.data.files.find((file) => file.path === path && this.isLive(file));
+	}
+
+	isLive(file: LocalFile): boolean {
+		return !isDeleting(this.data, file.id);
 	}
 
 	hasPending(): boolean {
@@ -99,23 +107,11 @@ export class SyncState {
 		this.onConflict(file, message);
 	}
 
-	/** A deleted file never returns under the same ID, so its report no longer needs suppressing. */
-	forgetConflict(fileId: string): void {
+	/** A deleted file never returns under the same ID, so its conflict report no longer needs suppressing either. */
+	forgetFile(fileId: string): void {
+		this.data.files = this.data.files.filter((file) => file.id !== fileId);
 		this.data.conflictIds = this.data.conflictIds.filter((id) => id !== fileId);
 	}
-}
-
-// Releases up to 0.3.1 stored whole conflict records. Rewriting them on load keeps the old shape out of the rest of the code.
-type LegacyLocalState = Omit<LocalState, "conflictIds"> & { conflicts: Pick<FileRecord, "id">[] };
-
-function isLegacy(state: LocalState | LegacyLocalState): state is LegacyLocalState {
-	return "conflicts" in state;
-}
-
-function upgradeLegacy(legacy: LegacyLocalState): LocalState {
-	const { conflicts, ...state } = legacy;
-
-	return { ...state, conflictIds: conflicts.map((file) => file.id) };
 }
 
 function errorMessage(error: unknown): string {

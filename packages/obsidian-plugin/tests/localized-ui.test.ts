@@ -33,7 +33,7 @@ describe("localized UI", () => {
 	it("localizes command names while preserving their stable IDs", () => {
 		const addCommand = vi.fn<Plugin["addCommand"]>();
 		const plugin = { addCommand } as unknown as Plugin;
-		const controller = {} as PluginController;
+		const controller = {} as unknown as PluginController;
 
 		setLanguage("en");
 		registerCommands(plugin, controller);

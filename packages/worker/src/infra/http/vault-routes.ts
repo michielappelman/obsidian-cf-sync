@@ -5,6 +5,7 @@ import * as v from "valibot";
 import type { Vault } from "../durable-objects/vault";
 import { ownerAccount } from "../env";
 import type { Env } from "../env";
+import { readJson } from "../rpc-json";
 import { unwrapRpcResult } from "../rpc-result";
 import type { RpcResult } from "../rpc-result";
 
@@ -76,7 +77,7 @@ vaultApiRoutes.get("/files/:id", async (c) => {
 });
 
 vaultApiRoutes.put("/exclusions", async (c) => {
-	const { exclusions } = v.parse(exclusionsSchema, await c.req.json());
+	const { exclusions } = v.parse(exclusionsSchema, await readJson(c.req.raw));
 	const vault = c.get("vault");
 	const result = await vault.setExclusions(exclusions);
 
@@ -121,8 +122,7 @@ vaultApiRoutes.post("/tickets", async (c) => {
 	url.searchParams.set("ticket", ticket.ticket);
 	c.header("Cache-Control", "no-store");
 
-	// Released plugins up to 0.3.1 reject a ticket response without expiresAt.
-	return c.json({ url: url.href, expiresAt: ticket.expiresAt });
+	return c.json({ url: url.href });
 });
 
 vaultApiRoutes.get("/blobs/:id", async (c) => {

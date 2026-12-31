@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FileVault } from "../packages/cli/src/infra/fs/vault-adapter";
 import { ensureMetadataDirectory } from "../packages/cli/src/infra/fs/vault-binding";
+import { serviceTokenAuthorization } from "../packages/cli/src/infra/http/authorization";
 import { serverConnection } from "../packages/cli/src/infra/http/server-connection";
 import { SqliteStore } from "../packages/cli/src/infra/storage/sqlite-store";
 import { syncExitCode } from "../packages/cli/src/presentation/output";
@@ -48,10 +49,10 @@ async function start() {
 		});
 	};
 	vi.stubGlobal("fetch", fetcher);
-	const server = serverConnection("https://test", {
-		clientId: "cli-client.access",
-		clientSecret: "test-secret",
-	});
+	const server = serverConnection(
+		"https://test",
+		serviceTokenAuthorization({ clientId: "cli-client.access", clientSecret: "test-secret" }),
+	);
 	const account = new AccountApi(server);
 	const { id: vaultId } = await account.createVault("CLI vault");
 	return async () => {

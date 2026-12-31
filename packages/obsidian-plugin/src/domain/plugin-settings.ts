@@ -1,7 +1,6 @@
 import { idSchema } from "@cf-sync/protocol";
+import { authStateSchema } from "@cf-sync/sync-core/auth/domain/auth-state";
 import * as v from "valibot";
-
-import { authStateSchema } from "./auth-state";
 
 export const settingsSchema = v.object({
 	server: v.string(),

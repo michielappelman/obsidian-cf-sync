@@ -7,7 +7,6 @@ import type { StoredData, SyncStore } from "../ports/sync-store";
 
 export interface BorrowedDoc {
 	doc: Y.Doc;
-	/** Closes the document only if `borrow` opened it, leaving editor-held documents open. */
 	release(): void;
 }
 
@@ -70,11 +69,19 @@ export class Documents {
 		this.queuedVectors.set(doc, Y.encodeStateVectorFromUpdate(update));
 	}
 
-	async retain(file: LocalFile): Promise<Y.Doc> {
-		const doc = await this.open(file);
-		this.references.set(doc, (this.references.get(doc) ?? 0) + 1);
+	/** Changes that came from the server are not this device's to send, so they count as queued. */
+	markReceived(doc: Y.Doc, update: Uint8Array): void {
+		const queued = Y.decodeStateVector(this.queuedVector(doc));
+		const received = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(update));
+		for (const [client, clock] of received) {
+			queued.set(client, Math.max(queued.get(client) ?? 0, clock));
+		}
 
-		return doc;
+		this.queuedVectors.set(doc, Y.encodeStateVector(queued));
+	}
+
+	retain(doc: Y.Doc): void {
+		this.references.set(doc, (this.references.get(doc) ?? 0) + 1);
 	}
 
 	/** Ends one editor's hold immediately; `closeUnused` runs later because queued work may still use the document. */
@@ -116,6 +123,11 @@ export class Documents {
 	remove(id: string): void {
 		this.docs.get(id)?.destroy();
 		this.docs.delete(id);
+	}
+
+	async discard(id: string): Promise<void> {
+		this.remove(id);
+		await this.store.delete(documentKey(id));
 	}
 
 	async remap(oldId: string, file: LocalFile): Promise<StoredData | undefined> {

@@ -21,7 +21,6 @@ export class OwnFileEvents {
 
 	constructor(private readonly vault: Vault) {}
 
-	/** Consume an expected event when it arrives, including after its API call resolves. */
 	async isOwnEvent(event: FileEvent): Promise<boolean> {
 		if (event.type === "create" || event.type === "modify") {
 			return await this.consumeContentEvent(event);

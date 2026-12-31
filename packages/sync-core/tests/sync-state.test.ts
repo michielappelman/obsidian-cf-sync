@@ -1,7 +1,6 @@
 import type { FileRecord } from "@cf-sync/protocol";
 import { describe, expect, it, vi } from "vitest";
 
-import type { LocalState } from "../src/sync/domain/sync-state";
 import { SyncState } from "../src/sync/service/sync-state";
 import { SyncOnce } from "../src/sync/usecase/sync-once";
 import { Store } from "./helpers/memory-store";
@@ -21,37 +20,9 @@ function conflictFile(): FileRecord {
 	};
 }
 
-function legacyState(conflicts: FileRecord[]): LocalState {
-	const state = new SyncState(
-		new Store(),
-		() => {},
-		() => {},
-	).data;
-	Reflect.deleteProperty(state, "conflictIds");
-	Reflect.set(state, "conflicts", conflicts);
-
-	return state;
-}
-
 describe("conflict reports", () => {
-	it("does not notify again for a conflict stored in the legacy format", async () => {
-		const reported = conflictFile();
-		const store = new Store();
-		store.state = legacyState([reported]);
-		const onConflict = vi.fn();
-		const state = new SyncState(store, () => {}, onConflict);
-
-		await state.load();
-		state.reportConflict(reported, "conflict");
-
-		expect(onConflict).not.toHaveBeenCalled();
-		expect(store.state.conflictIds).toEqual([reported.id]);
-		expect(store.state).not.toHaveProperty("conflicts");
-	});
-
 	it("notifies a new conflict only once, also after a restart", async () => {
 		const store = new Store();
-		store.state = legacyState([]);
 		const onConflict = vi.fn();
 		const first = new SyncState(store, () => {}, onConflict);
 		await first.load();
@@ -65,7 +36,7 @@ describe("conflict reports", () => {
 		restarted.reportConflict(file, "conflict");
 
 		expect(onConflict).toHaveBeenCalledOnce();
-		expect(store.state.conflictIds).toEqual([file.id]);
+		expect(store.state?.conflictIds).toEqual([file.id]);
 	});
 
 	it("forgets the report of a file deleted on the server", async () => {

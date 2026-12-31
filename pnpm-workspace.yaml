@@ -3,26 +3,25 @@ packages:
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@shun-shobon/oxfmt-config@7.0.0"
-  - "@shun-shobon/oxlint-config@7.0.0"
 saveExact: true
 strictDepBuilds: true
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 10080
 allowBuilds:
-  esbuild@0.28.1: true
   esbuild@0.28.2: true
-  workerd@1.20260730.1: true
-  workerd@1.20260907.1: true
-  workerd@1.20261110.1: true
+  workerd@1.20261207.1: true
+  workerd@1.20261217.1: true
 overrides:
-  "@codemirror/state": "6.5.0"
-  "@codemirror/view": "6.38.6"
+  "@codemirror/state": "6.7.6"
+  "@codemirror/view": "6.44.5"
 catalog:
-  "@cloudflare/workers-types": 5.20260908.1
-  fake-indexeddb: 6.2.5
-  hono: 4.13.7
-  i18next: 26.4.2
-  js-base64: 3.9.3
-  lib0: 0.2.117
-  valibot: 1.5.0
-  yjs: 13.6.32
+  "@cloudflare/workers-types": 5.20261223.1
+  fake-indexeddb: 6.2.9
+  hono: 4.13.28
+  i18next: 27.2.17
+  js-base64: 3.9.11
+  lib0: 0.2.121
+  valibot: 1.6.0
+  yjs: 13.6.33
+patchedDependencies:
+  y-codemirror.next@0.3.6: patches/y-codemirror.next@0.3.6.patch

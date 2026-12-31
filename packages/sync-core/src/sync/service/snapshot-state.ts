@@ -31,7 +31,6 @@ export function hasReceived(local: LocalFile | undefined, remote: FileRecord): b
 	return sameFile && !needsTextUpdate;
 }
 
-/** Advances the base revisions of an already received file without fetching it again. */
 export function adoptReceived(local: LocalFile | undefined, remote: FileRecord): boolean {
 	if (!local || !hasReceived(local, remote)) {
 		return false;

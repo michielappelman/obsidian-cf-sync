@@ -21,6 +21,16 @@ function emptyStream() {
 	return new Blob([]).stream();
 }
 
+function stubEmptyStream() {
+	class LengthStream extends TransformStream {
+		constructor(_length: number) {
+			super();
+		}
+	}
+
+	vi.stubGlobal("FixedLengthStream", LengthStream);
+}
+
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
@@ -61,16 +71,6 @@ describe("blob size validation", () => {
 });
 
 describe("blob upload failures", () => {
-	function stubEmptyStream() {
-		class LengthStream extends TransformStream {
-			constructor(_length: number) {
-				super();
-			}
-		}
-
-		vi.stubGlobal("FixedLengthStream", LengthStream);
-	}
-
 	it.each([10037, 10013])("rejects content refused by R2 with code %i", async (code) => {
 		stubEmptyStream();
 		const storage = createStorage(async () => {
@@ -98,6 +98,40 @@ describe("blob upload failures", () => {
 
 		await expect(createStorage().upload("blob", emptyDigest, body, size)).rejects.toMatchObject({
 			kind: "invalid-input",
+		});
+	});
+});
+
+describe("concurrent blob uploads", () => {
+	function createStorageLosingTo(winnerDigest: string) {
+		const winner = { size: 0, customMetadata: { digest: winnerDigest } };
+		const bucket = {
+			head: vi.fn().mockResolvedValueOnce(null).mockResolvedValue(winner),
+			put: async (_key: string, body: ReadableStream) => {
+				await storeBody(_key, body);
+
+				return null;
+			},
+		} as unknown as R2Bucket;
+
+		return new BlobStorage(bucket, crypto.randomUUID());
+	}
+
+	it("accepts an upload that lost to a concurrent upload of the same content", async () => {
+		stubEmptyStream();
+		const storage = createStorageLosingTo(emptyDigest);
+
+		const blob = await storage.upload("blob", emptyDigest, emptyStream(), "0");
+
+		expect(blob).toEqual({ key: "blob", size: 0, digest: emptyDigest });
+	});
+
+	it("rejects an upload that lost to different content under the same key", async () => {
+		stubEmptyStream();
+		const storage = createStorageLosingTo("0".repeat(64));
+
+		await expect(storage.upload("blob", emptyDigest, emptyStream(), "0")).rejects.toMatchObject({
+			kind: "conflict",
 		});
 	});
 });

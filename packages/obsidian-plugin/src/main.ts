@@ -3,11 +3,12 @@ import * as v from "valibot";
 
 import { initialSettings, settingsSchema } from "./domain/plugin-settings";
 import type { Settings } from "./domain/plugin-settings";
-import { setLanguage, t } from "./i18n";
+import { setLanguage } from "./i18n";
 import { registerCommands } from "./presentation/commands";
 import { editorExtension } from "./presentation/editor/extension";
 import { PluginController } from "./presentation/plugin-controller";
 import { SyncSettingsTab } from "./presentation/settings-tab";
+import { SyncStatusBar } from "./presentation/status-bar";
 import { registerVaultEvents } from "./presentation/vault-events";
 
 export default class CFSyncPlugin extends Plugin {
@@ -25,13 +26,13 @@ export default class CFSyncPlugin extends Plugin {
 			config = v.parse(settingsSchema, data);
 		}
 
-		const status = this.addStatusBarItem();
-		status.setText(`CF Sync: ${t(($) => $.ui.disconnected)}`);
+		const status = new SyncStatusBar(this.addStatusBarItem());
+		this.register(() => status.dispose());
 		const controller = new PluginController(
 			this.app,
 			config,
 			(settings) => this.saveData(settings),
-			(message) => status.setText(`CF Sync: ${message}`),
+			(phase, detail) => status.update(phase, detail),
 		);
 		this.controller = controller;
 		await controller.persist();
@@ -50,9 +51,6 @@ export default class CFSyncPlugin extends Plugin {
 	}
 
 	private registerLifecycleEvents(controller: PluginController) {
-		this.registerObsidianProtocolHandler("cf-sync-auth", (params) => {
-			void controller.run(() => controller.finishLogin(params));
-		});
 		const refresh = () => {
 			void controller.run(async () => {
 				await controller.engine?.refresh();

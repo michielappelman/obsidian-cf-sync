@@ -7,8 +7,9 @@ import type {
 	BlobRef,
 	ServerMessage,
 } from "@cf-sync/protocol";
+import { ConnectionError } from "@cf-sync/sync-core/domain/connection-error";
 import { toUint8Array, fromUint8Array } from "js-base64";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
 import {
@@ -158,6 +159,25 @@ describe("Durable Object and R2 runtime integration", () => {
 		expect(collision.conflict).toBe(true);
 		left.destroy();
 		right.destroy();
+	});
+
+	it("accepts a retried blob upload and rejects different content under the same key", async () => {
+		const { mf } = await start();
+		const bytes = new Uint8Array([1, 2, 3]);
+		const other = new Uint8Array([3, 2, 1]);
+		const key = crypto.randomUUID();
+		const upload = async (value: Uint8Array) =>
+			await uploadAsDevice(mf, deviceId, key, value, await digest(value));
+
+		const first = await upload(bytes);
+		const retried = await upload(bytes);
+		const reused = await upload(other);
+
+		expect(first.status).toBe(200);
+		expect(retried.status).toBe(200);
+		expect(reused.status).toBe(409);
+		const downloaded = await request(mf, `/blobs/${key}`);
+		expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(bytes);
 	});
 
 	it("streams attachment bytes and retains excluded R2 files", async () => {
@@ -357,6 +377,221 @@ describe("client engine against the real DO", () => {
 			expect(await (await bucket.get(`vaults/${vaultId}/files/note.md`))!.text()).toBe(
 				"LEFT base RIGHT",
 			);
+		} finally {
+			await left.engine.dispose();
+			await right.engine.dispose();
+		}
+	}, 30_000);
+
+	it("applies another device's deletion to a note that was renamed here meanwhile", async () => {
+		const { mf } = await start();
+		const left = await createRuntimeClient(mf, { "old/note.md": "base" });
+		const right = await createRuntimeClient(mf, {});
+
+		try {
+			await left.engine.start();
+			await right.engine.start();
+			left.engine.pause();
+			await right.vault.remove("old/note.md");
+			await right.engine.captureDelete("old/note.md");
+			await right.engine.syncNow();
+
+			await left.vault.rename("old/note.md", "new/note.md");
+			await left.engine.captureRename("old/note.md", "new/note.md");
+			await left.engine.resume();
+			await left.engine.syncNow();
+
+			expect([...left.vault.files.keys()]).toEqual([]);
+			expect((await left.api.snapshot()).files).toEqual([]);
+		} finally {
+			await left.engine.dispose();
+			await right.engine.dispose();
+		}
+	}, 30_000);
+
+	it("uploads a note moved out of an excluded folder as a new file", async () => {
+		const { mf } = await start();
+		const { engine, vault, api } = await createRuntimeClient(mf, { "skip/note.md": "base" });
+
+		try {
+			await engine.start();
+			await request(mf, "/exclusions", { exclusions: ["skip"] }, "PUT");
+			await engine.syncNow();
+
+			await vault.rename("skip/note.md", "note.md");
+			await engine.captureRename("skip/note.md", "note.md");
+			await engine.syncNow();
+
+			const paths = (await api.snapshot()).files.map((file) => file.path);
+			paths.sort();
+			expect(paths).toEqual(["note.md", "skip/note.md"]);
+		} finally {
+			await engine.dispose();
+		}
+	}, 30_000);
+
+	it("uploads a note as a new file when its old folder was excluded after it was moved out", async () => {
+		const { mf } = await start();
+		const { engine, vault, api } = await createRuntimeClient(mf, { "skip/note.md": "base" });
+
+		try {
+			await engine.start();
+			engine.pause();
+			await vault.rename("skip/note.md", "note.md");
+			await engine.captureRename("skip/note.md", "note.md");
+			await request(mf, "/exclusions", { exclusions: ["skip"] }, "PUT");
+			await engine.resume();
+			await engine.syncNow();
+
+			const paths = (await api.snapshot()).files.map((file) => file.path);
+			paths.sort();
+			expect(paths).toEqual(["note.md", "skip/note.md"]);
+			expect([...vault.files.keys()]).toEqual(["note.md"]);
+		} finally {
+			await engine.dispose();
+		}
+	}, 30_000);
+
+	it("creates a note under the name another note was renamed away from", async () => {
+		const { mf } = await start();
+		const { engine, vault, api } = await createRuntimeClient(mf, { "note.md": "old" });
+
+		try {
+			await engine.start();
+			engine.pause();
+			await vault.rename("note.md", "archive.md");
+			await engine.captureRename("note.md", "archive.md");
+			await vault.write("note.md", new TextEncoder().encode("new"));
+			await engine.capture("note.md");
+			await engine.resume();
+			await engine.syncNow();
+
+			const paths = (await api.snapshot()).files.map((file) => file.path);
+			paths.sort();
+			expect(paths).toEqual(["archive.md", "note.md"]);
+			expect(vault.text("archive.md")).toBe("old");
+			expect(vault.text("note.md")).toBe("new");
+		} finally {
+			await engine.dispose();
+		}
+	}, 30_000);
+
+	it("keeps each note's own text when two devices move different notes to one freed path", async () => {
+		const { mf } = await start();
+		const left = await createRuntimeClient(mf, { "a.md": "A", "b.md": "B", "c.md": "C" });
+		const right = await createRuntimeClient(mf, {});
+
+		try {
+			await left.engine.start();
+			await right.engine.start();
+			const ids = new Map((await left.api.snapshot()).files.map((file) => [file.path, file.id]));
+			left.engine.pause();
+			await left.vault.remove("a.md");
+			await left.engine.captureDelete("a.md");
+			await left.vault.rename("b.md", "a.md");
+			await left.engine.captureRename("b.md", "a.md");
+
+			// The other device's move arrives while this device still waits for the answer to its deletion.
+			const operate = left.api.operate.bind(left.api);
+			let answer!: () => void;
+			const held = new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			const deleting = new Promise<void>((resolve) => {
+				vi.spyOn(left.api, "operate").mockImplementation(async (operation) => {
+					if (operation.type === "delete") {
+						resolve();
+						await held;
+					}
+
+					return await operate(operation);
+				});
+			});
+			const resuming = left.engine.resume();
+			await deleting;
+			await right.vault.remove("a.md");
+			await right.engine.captureDelete("a.md");
+			await right.vault.rename("c.md", "a.md");
+			await right.engine.captureRename("c.md", "a.md");
+			await right.engine.syncNow();
+			await vi.waitFor(() => expect(left.vault.files.has("c.md")).toBe(false));
+			answer();
+			await resuming;
+			await left.engine.syncNow();
+
+			const { files } = await left.api.snapshot();
+			const textOf = (id: string) => left.text(files.find((file) => file.id === id)!.path);
+			expect(files).toHaveLength(2);
+			expect(textOf(ids.get("b.md")!)).toBe("B");
+			expect(textOf(ids.get("c.md")!)).toBe("C");
+		} finally {
+			await left.engine.dispose();
+			await right.engine.dispose();
+		}
+	}, 30_000);
+
+	it("creates a note put back after its deletion reached the server as a new note", async () => {
+		const { mf } = await start();
+		const { engine, vault, api } = await createRuntimeClient(mf, { "note.md": "base" });
+
+		try {
+			await engine.start();
+			const deleted = (await api.snapshot()).files[0]!.id;
+			const operate = api.operate.bind(api);
+			const responseLost = new Promise<void>((resolve) => {
+				vi.spyOn(api, "operate").mockImplementationOnce(async (operation) => {
+					await operate(operation);
+					resolve();
+					throw new ConnectionError("response lost");
+				});
+			});
+			await vault.remove("note.md");
+			await engine.captureDelete("note.md");
+			await responseLost;
+			expect((await api.snapshot()).files).toEqual([]);
+
+			await vault.write("note.md", new TextEncoder().encode("base"));
+			await engine.capture("note.md");
+			await engine.refresh();
+
+			const { files } = await api.snapshot();
+			expect(files).toHaveLength(1);
+			expect(files[0]).toMatchObject({ path: "note.md", conflict: false });
+			expect(files[0]!.id).not.toBe(deleted);
+			expect(plain(await document(mf, files[0]!.id))).toBe("base");
+			expect([...vault.files.keys()]).toEqual(["note.md"]);
+		} finally {
+			await engine.dispose();
+		}
+	}, 30_000);
+
+	it("keeps another device's edit as a recovery copy when the note is deleted and put back here", async () => {
+		const { mf } = await start();
+		const left = await createRuntimeClient(mf, { "note.md": "base" });
+		const right = await createRuntimeClient(mf, {});
+
+		try {
+			await left.engine.start();
+			await right.engine.start();
+			left.engine.pause();
+			await left.vault.remove("note.md");
+			await left.engine.captureDelete("note.md");
+			await left.vault.write("note.md", new TextEncoder().encode("base"));
+			await left.engine.capture("note.md");
+
+			await right.vault.write("note.md", new TextEncoder().encode("base edited"));
+			await right.engine.capture("note.md");
+			await right.engine.syncNow();
+			await left.engine.resume();
+			await left.engine.syncNow();
+
+			const { files } = await left.api.snapshot();
+			const created = files.find((file) => !file.conflict)!;
+			const recovered = files.find((file) => file.conflict)!;
+			expect(files).toHaveLength(2);
+			expect(created.path).toBe("note.md");
+			expect(left.text(created.path)).toBe("base");
+			expect(left.text(recovered.path)).toBe("base edited");
 		} finally {
 			await left.engine.dispose();
 			await right.engine.dispose();

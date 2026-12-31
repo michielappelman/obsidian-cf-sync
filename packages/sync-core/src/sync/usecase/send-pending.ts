@@ -7,148 +7,151 @@ import type { LocalFile } from "../domain/sync-state";
 import type { RestApiPort } from "../ports/api-port";
 import type { StoredData } from "../ports/sync-store";
 import type { Documents } from "../service/documents";
-import { rebasePending } from "../service/pending-operations";
+import { attachmentOf, dequeue, rebasePending } from "../service/pending-operations";
 import type { SyncState } from "../service/sync-state";
 
 type Lane = "text" | "other";
 
-interface Claimed {
-	operation: Operation;
-	local: LocalFile | undefined;
-}
-
 export class SendPending {
-	private readonly inFlight = new Set<string>();
-	private readonly lanes = new Map<Lane, Promise<void>>();
+	private readonly lanes: Record<Lane, Promise<void>> = {
+		text: Promise.resolve(),
+		other: Promise.resolve(),
+	};
 
 	constructor(
 		private readonly state: SyncState,
 		private readonly api: RestApiPort,
 		private readonly documents: Documents,
-		private readonly serialize: <T>(work: () => Promise<T>) => Promise<T>,
+		private readonly serialize: <T>(work: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
 		private readonly operate: (operation: Operation) => Promise<OperationResult>,
-		private readonly onAcknowledged: (operation: Operation, result: OperationResult) => void,
+		private readonly onAcknowledged?: (operation: Operation, result: OperationResult) => void,
 	) {}
 
-	async run(isActive: () => boolean): Promise<void> {
-		while (isActive()) {
-			const before = this.state.data.pending.map((op) => op.opId).join(",");
+	/** Attachments and text travel in separate lanes so a slow upload does not hold back typing. */
+	async run(signal?: AbortSignal): Promise<void> {
+		while (true) {
+			const before = this.pendingIds();
 			const results = await Promise.allSettled([
-				this.runLane("text", isActive),
-				this.runLane("other", isActive),
+				this.drainLane("text", signal),
+				this.drainLane("other", signal),
 			]);
 			for (const result of results) {
 				if (result.status === "rejected") {
 					throw result.reason;
 				}
 			}
-			const after = this.state.data.pending.map((op) => op.opId).join(",");
+
+			// One lane finishing a file's operation can free that file's next operation for the other lane.
+			const after = this.pendingIds();
 			if (before === after || !after) {
 				return;
 			}
 		}
 	}
 
-	private runLane(lane: Lane, isActive: () => boolean): Promise<void> {
-		let running = this.lanes.get(lane);
-		if (!running) {
-			running = this.drainLane(lane, isActive).finally(() => {
-				this.lanes.delete(lane);
-			});
-			this.lanes.set(lane, running);
-		}
-
-		return running;
+	private pendingIds(): string {
+		return this.state.data.pending.map((operation) => operation.opId).join(",");
 	}
 
-	private async drainLane(lane: Lane, isActive: () => boolean): Promise<void> {
-		while (isActive()) {
-			const claimed = await this.serialize(async () => {
-				if (!isActive()) {
-					return undefined;
-				}
+	// Shared by every caller, so a transfer left by a replaced connection settles before its operation is retried.
+	private drainLane(lane: Lane, signal?: AbortSignal): Promise<void> {
+		const drained = this.lanes[lane].then(() => this.sendAll(lane, signal));
+		this.lanes[lane] = drained.catch(() => {});
 
-				return await this.claimNext(lane);
-			});
-			if (!claimed) {
+		return drained;
+	}
+
+	private async sendAll(lane: Lane, signal?: AbortSignal): Promise<void> {
+		while (true) {
+			const operation = await this.serialize(() => this.claimNext(lane), signal);
+			if (!operation) {
 				return;
 			}
 
-			try {
-				await this.send(claimed, isActive);
-			} finally {
-				this.inFlight.delete(claimed.operation.fileId);
-			}
+			await this.send(operation, signal);
 		}
 	}
 
-	private async claimNext(lane: Lane): Promise<Claimed | undefined> {
+	private async claimNext(lane: Lane): Promise<Operation | undefined> {
 		const next = this.selectNext(lane);
 		if (!next) {
 			return undefined;
 		}
 
-		await this.markAttempted(next.operation);
-		this.inFlight.add(next.operation.fileId);
+		await this.markAttempted(next);
 
-		return { operation: structuredClone(next.operation), local: next.local };
+		return structuredClone(next);
 	}
 
-	/** Only the oldest operation of each file is eligible, so a file's operations stay in order. */
-	private selectNext(lane: Lane): Claimed | undefined {
+	/**
+	 * Only the oldest operation of each file is eligible, so a file's operations stay in order. An operation
+	 * that takes a path also waits for every older move and deletion: until those arrive, the server still
+	 * holds the path they free and would keep the newcomer as a conflict copy.
+	 */
+	private selectNext(lane: Lane): Operation | undefined {
 		const seen = new Set<string>();
+		let pathBeingFreed = false;
+
 		for (const operation of this.state.data.pending) {
-			if (seen.has(operation.fileId)) {
-				continue;
-			}
+			const oldest = !seen.has(operation.fileId);
 			seen.add(operation.fileId);
-			if (laneOf(operation) !== lane || this.inFlight.has(operation.fileId)) {
+
+			const waitsForPath = pathBeingFreed && takesPath(operation);
+			const eligible = oldest && !waitsForPath && laneOf(operation) === lane;
+			if (!eligible && !freesPath(operation)) {
 				continue;
 			}
-			const local = this.state.data.files.find((file) => file.id === operation.fileId);
+
+			// An operation under an exclusion is not sent, so nothing waits for it either.
+			const local = this.localFile(operation);
 			if (local && isExcluded(local.path, this.state.data.exclusions)) {
 				continue;
 			}
 
-			return { operation, local };
+			if (eligible) {
+				return operation;
+			}
+
+			pathBeingFreed = true;
 		}
 
 		return undefined;
 	}
 
-	private async send({ operation, local }: Claimed, isActive: () => boolean): Promise<void> {
-		// Network and attachment transfers never hold the local state queue.
-		await this.uploadContent(operation);
-		if (!isActive()) {
-			return;
-		}
-		const result = await this.operate(operation);
-		if (!isActive()) {
-			return;
-		}
-		await this.serialize(async () => {
-			if (!isActive()) {
-				return;
-			}
-			await this.acknowledge(operation, result, local);
-			this.onAcknowledged(operation, result);
-			if ("content" in operation && operation.content.kind === "blob") {
-				await this.state.store.delete(blobKey(operation.content.blob.key));
-			}
-		});
+	private localFile(operation: Operation): LocalFile | undefined {
+		return this.state.data.files.find((file) => file.id === operation.fileId);
 	}
 
-	private async uploadContent(operation: Operation): Promise<void> {
-		if (!("content" in operation) || operation.content.kind !== "blob") {
+	private async send(operation: Operation, signal?: AbortSignal): Promise<void> {
+		await this.uploadContent(operation, signal);
+		// An upload can outlive its connection, which must not send the operation any more.
+		signal?.throwIfAborted();
+		const result = await this.operate(operation);
+
+		await this.serialize(async () => {
+			await this.acknowledge(operation, result);
+			this.onAcknowledged?.(operation, result);
+
+			const attachment = attachmentOf(operation);
+			if (attachment) {
+				await this.state.store.delete(blobKey(attachment.key));
+			}
+		}, signal);
+	}
+
+	private async uploadContent(operation: Operation, signal?: AbortSignal): Promise<void> {
+		const blob = attachmentOf(operation);
+		if (!blob) {
 			return;
 		}
 
-		const blob = operation.content.blob;
 		const bytes = await this.state.store.get(blobKey(blob.key));
 		if (!bytes) {
 			throw new Error(t(($) => $.errors.missingAttachment));
 		}
 
+		// Reading a large attachment takes long enough for a pause to arrive, which must stop the upload from starting.
+		signal?.throwIfAborted();
 		await this.api.upload(blob.key, bytes, blob.digest);
 	}
 
@@ -161,24 +164,28 @@ export class SendPending {
 		await this.state.persist();
 	}
 
-	private async acknowledge(
-		operation: Operation,
-		result: OperationResult,
-		local: LocalFile | undefined,
-	): Promise<void> {
-		const state = this.state.data;
-		state.pending = state.pending.filter((entry) => entry.opId !== operation.opId);
-		state.attempted = state.attempted.filter((id) => id !== operation.opId);
+	private async acknowledge(operation: Operation, result: OperationResult): Promise<void> {
+		dequeue(this.state.data, operation.opId);
 
 		const file = result.file;
-		let savedData: StoredData | undefined;
-
-		if (file && result.conflict) {
-			this.state.reportConflict(file, conflictMessage(result));
+		if (file && result.conflictReason) {
+			this.state.reportConflict(file, conflictMessage(result.conflictReason));
 		}
 
-		// A deletion conflict returns a separate preserved file, not a new identity for the deleted file.
-		if (file && local && operation.type !== "delete") {
+		// The record has waited for this without a path. A deletion conflict returns a separate preserved file,
+		// not a new identity for the deleted one.
+		if (operation.type === "delete") {
+			this.state.forgetFile(operation.fileId);
+			await this.state.persist();
+			await this.documents.discard(operation.fileId);
+
+			return;
+		}
+
+		// The file may have been forgotten while the operation travelled.
+		const local = this.localFile(operation);
+		let savedData: StoredData | undefined;
+		if (file && local) {
 			savedData = await this.updateBaseline(local, operation, result, file);
 		}
 
@@ -191,7 +198,6 @@ export class SendPending {
 		result: OperationResult,
 		file: FileRecord,
 	): Promise<StoredData | undefined> {
-		// Keep local content and path until the entire outbox has drained.
 		rebasePending(this.state.data.pending, local, operation, result, file);
 		local.revision = file.revision;
 		local.pathRevision = file.pathRevision;
@@ -211,19 +217,22 @@ export class SendPending {
 	}
 }
 
-function conflictMessage(result: OperationResult): string {
-	// Results persisted by the server before conflictReason existed can still be replayed for a retried opId.
-	if (result.conflictReason === undefined) {
-		return t(($) => $.sync.conflictPreserved);
-	}
-
-	const reasons: Record<NonNullable<OperationResult["conflictReason"]>, string> = {
+function conflictMessage(reason: NonNullable<OperationResult["conflictReason"]>): string {
+	const reasons: Record<typeof reason, string> = {
 		"move-rejected": t(($) => $.sync.moveRejected),
 		"edit-preserved": t(($) => $.sync.editPreserved),
 		"content-preserved": t(($) => $.sync.contentPreserved),
 	};
 
-	return reasons[result.conflictReason];
+	return reasons[reason];
+}
+
+function takesPath(operation: Operation): boolean {
+	return operation.type === "create" || operation.type === "move";
+}
+
+function freesPath(operation: Operation): boolean {
+	return operation.type === "move" || operation.type === "delete";
 }
 
 function laneOf(operation: Operation): Lane {

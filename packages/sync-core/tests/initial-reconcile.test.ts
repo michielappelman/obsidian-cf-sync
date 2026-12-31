@@ -1,21 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { SyncStatus } from "../src/sync/domain/sync-state";
 import type { ApiPort } from "../src/sync/ports/api-port";
-import { SyncEngine } from "../src/sync/usecase/sync-engine";
 import { SyncOnce } from "../src/sync/usecase/sync-once";
 import { Store } from "./helpers/memory-store";
+import { useClients } from "./helpers/sync-client";
 import { Server } from "./helpers/sync-server";
 import { Vault } from "./helpers/sync-vault";
 
 const encode = (text: string) => new TextEncoder().encode(text);
-const engines: SyncEngine[] = [];
-
-afterEach(async () => {
-	for (const engine of engines.splice(0)) {
-		await engine.dispose();
-	}
-});
+const clients = useClients();
 
 function deferred<T = void>() {
 	let resolve!: (value: T) => void;
@@ -46,29 +39,6 @@ async function localVault(files: Record<string, string>) {
 	return vault;
 }
 
-interface ClientOptions {
-	api?: ApiPort;
-	confirmInitial?: (paths: string[]) => Promise<boolean>;
-}
-
-function client(server: Server, vault: Vault, store: Store, options: ClientOptions = {}) {
-	const statuses: SyncStatus[] = [];
-	const engine = new SyncEngine({
-		deviceId: crypto.randomUUID(),
-		deviceName: "Test device",
-		vault,
-		api: options.api ?? server.api,
-		store,
-		onStatus: (status) => statuses.push(status),
-		onConflict() {},
-		confirmInitial: options.confirmInitial ?? (async () => true),
-	});
-	engines.push(engine);
-
-	return { engine, statuses };
-}
-
-/** Holds the first document download until released. */
 function gatedDownload(server: Server) {
 	const started = deferred();
 	const gate = deferred();
@@ -103,7 +73,7 @@ describe("initial reconciliation", () => {
 		const store = new Store();
 		const dialog = deferred<boolean>();
 		const confirmInitial = vi.fn(() => dialog.promise);
-		const { engine } = client(server, vault, store, { confirmInitial });
+		const { engine } = clients.create(server, { vault, store, confirmInitial });
 
 		const starting = engine.start();
 		await vi.waitFor(() => expect(confirmInitial).toHaveBeenCalledWith(["note.md"]));
@@ -130,7 +100,7 @@ describe("initial reconciliation", () => {
 		const store = new Store();
 		const dialog = deferred<boolean>();
 		const confirmInitial = vi.fn(() => dialog.promise);
-		const { engine, statuses } = client(server, vault, store, { confirmInitial });
+		const { engine, statuses } = clients.create(server, { vault, store, confirmInitial });
 		const before = server.operations.length;
 
 		const starting = engine.start();
@@ -161,7 +131,7 @@ describe("initial reconciliation", () => {
 		const store = new Store();
 		const dialog = deferred<boolean>();
 		const confirmInitial = vi.fn(() => dialog.promise);
-		const { engine } = client(server, vault, store, { confirmInitial });
+		const { engine } = clients.create(server, { vault, store, confirmInitial });
 
 		const starting = engine.start();
 		await vi.waitFor(() => expect(confirmInitial).toHaveBeenCalledOnce());
@@ -183,7 +153,7 @@ describe("initial reconciliation", () => {
 		const vault = await localVault({ "same.md": "same", "draft.md": "draft" });
 		const store = new Store();
 		const download = gatedDownload(server);
-		const { engine } = client(server, vault, store, { api: download.api });
+		const { engine } = clients.create(server, { vault, store, api: download.api });
 
 		const starting = engine.start();
 		await download.started;
@@ -206,7 +176,7 @@ describe("initial reconciliation", () => {
 		const vault = await localVault({ "same.md": "same" });
 		const store = new Store();
 		const download = gatedDownload(server);
-		const { engine } = client(server, vault, store, { api: download.api });
+		const { engine } = clients.create(server, { vault, store, api: download.api });
 
 		const starting = engine.start();
 		await download.started;
@@ -228,7 +198,7 @@ describe("initial reconciliation", () => {
 		const vault = await localVault({ "same.md": "same", "block.md": "block" });
 		const store = new Store();
 		const download = gatedDownload(server);
-		const { engine } = client(server, vault, store, { api: download.api });
+		const { engine } = clients.create(server, { vault, store, api: download.api });
 
 		const starting = engine.start();
 		await download.started;

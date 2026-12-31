@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import * as v from "valibot";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApplicationError } from "../src/domain/errors";
@@ -97,7 +96,6 @@ describe("Public API routes", () => {
 		expect(response.headers.get("Cache-Control")).toBe("no-store");
 		expect(await response.json()).toEqual({
 			url: `wss://sync.test/ws?vault=${s.vaultId}&ticket=secret`,
-			expiresAt: 123,
 		});
 	});
 
@@ -227,42 +225,13 @@ describe("Device deletion", () => {
 
 		const renamed = await s.call(`/devices/${s.deviceId}`, "PATCH", { name: " Desk " });
 
-		expect(await renamed.json()).toEqual({ id: s.deviceId, name: "Desk", revoked: false });
-		expect(await (await s.call("/devices")).json()).toEqual([
-			{ id: s.deviceId, name: "Desk", revoked: false },
-		]);
+		expect(await renamed.json()).toEqual({ id: s.deviceId, name: "Desk" });
+		expect(await (await s.call("/devices")).json()).toEqual([{ id: s.deviceId, name: "Desk" }]);
 		expect((await s.call(`/devices/${s.deviceId}`, "PATCH", { name: "" })).status).toBe(400);
 
 		await s.call(`/devices/${s.deviceId}`, "DELETE");
 
 		expect((await s.call(`/devices/${s.deviceId}`, "PATCH", { name: "Back" })).status).toBe(403);
 		expect(await (await s.call("/devices")).json()).toEqual([]);
-	});
-
-	it("keeps the device shape required by released plugins and hides revoked records", async () => {
-		const s = accountApi();
-		vi.spyOn(console, "info").mockImplementation(() => {});
-		const revokedId = crypto.randomUUID();
-		s.records.set(`device:${revokedId}`, { id: revokedId, name: "Old", revoked: true });
-		const registered = await s.call("/devices", "POST", { id: s.deviceId, name: "Laptop" });
-		const releasedDeviceSchema = v.object({
-			id: v.string(),
-			name: v.string(),
-			revoked: v.boolean(),
-		});
-
-		expect(v.parse(releasedDeviceSchema, await registered.json())).toEqual({
-			id: s.deviceId,
-			name: "Laptop",
-			revoked: false,
-		});
-		expect(v.parse(v.array(releasedDeviceSchema), await (await s.call("/devices")).json())).toEqual(
-			[{ id: s.deviceId, name: "Laptop", revoked: false }],
-		);
-
-		const restored = await s.call("/devices", "POST", { id: revokedId, name: "Old" });
-
-		expect(restored.status).toBe(200);
-		expect(await (await s.call("/devices")).json()).toHaveLength(2);
 	});
 });

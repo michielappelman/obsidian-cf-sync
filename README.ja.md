@@ -1,5 +1,7 @@
 # CF Sync
 
+![CF Sync](docs/assets/social-preview.png)
+
 [English](README.md) | 日本語
 
 Cloudflare Workers・Durable Objects・R2を使って、複数端末のノートと添付ファイルを同期するObsidianプラグインです。自分のCloudflareアカウントにサーバーを構築して使います。
@@ -49,7 +51,7 @@ pnpm --filter @cf-sync/worker exec cf deploy --secrets-file .dev.vars
 Obsidianの**設定 → コミュニティプラグイン → 閲覧**から**CF Sync**を検索し、インストールして有効化します。制限モードが有効な場合は、先にコミュニティプラグインを有効にしてください。
 
 1. CF Sync設定にサーバーURLと端末名を設定し、ログインします。
-2. ブラウザのAccess認証を終え、中間ページからObsidianへ戻ります。
+2. ブラウザのAccess認証を終え、ページに表示されたログインコードをObsidianに貼り付けます。
 3. 最初の端末でリモートVaultを作成します。追加端末では同じリモートVaultを選びます。
 4. 既存ファイルが競合する場合は、初回の確認画面を確認します。異なる内容は別名で保持します。
 
@@ -57,18 +59,19 @@ Obsidianの**設定 → コミュニティプラグイン → 閲覧**から**CF
 
 ## CLI
 
-ObsidianなしでVaultを同期できます（macOS・Linux、Node.js 24以上）。Accessで**Service Auth**を許可した[サービストークン](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)を用意します。
+ObsidianなしでVaultを同期できます（macOS・Linux、Node.js 24以上）。`login`が表示するURLをブラウザで開いてログインし、表示されたログインコードを貼り付けます。
 
 ```sh
 npm install -g obsidian-cf-sync
 export CF_SYNC_SERVER_URL=https://sync.example.com
-export CF_ACCESS_CLIENT_ID='your-client-id'
-export CF_ACCESS_CLIENT_SECRET='your-client-secret'
+obsidian-cf-sync login
 
 obsidian-cf-sync vault list
 obsidian-cf-sync init ./vault --vault REMOTE_VAULT_ID
 obsidian-cf-sync sync ./vault
 ```
+
+CIなどで無人実行する場合は、Accessで**Service Auth**を許可した[サービストークン](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)を用意し、`CF_ACCESS_CLIENT_ID`と`CF_ACCESS_CLIENT_SECRET`を設定します。これらの環境変数は保存済みのログインより優先します。
 
 その他の使い方は`obsidian-cf-sync --help`を参照してください。
 

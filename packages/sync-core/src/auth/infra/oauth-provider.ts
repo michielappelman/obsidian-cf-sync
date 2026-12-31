@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 import { t } from "../../i18n";
-import type { Transport } from "../http/transport";
+import type { Transport } from "../../infra/http/transport";
 import { discoverAuthorizationServer } from "./oauth-discovery";
 
 const clientRegistrationSchema = v.object({

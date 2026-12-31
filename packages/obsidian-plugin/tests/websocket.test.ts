@@ -1,10 +1,10 @@
+import type { AuthState } from "@cf-sync/sync-core/auth/domain/auth-state";
+import { OAuthClient } from "@cf-sync/sync-core/auth/infra/oauth-client";
 import { ConnectionError } from "@cf-sync/sync-core/domain/connection-error";
+import type { Transport } from "@cf-sync/sync-core/infra/http/transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AuthState } from "../src/domain/auth-state";
-import { OAuthClient } from "../src/infra/auth/oauth-client";
 import { SyncApi, serverConnection } from "../src/infra/http/api-client";
-import type { Transport } from "../src/infra/http/transport";
 
 const origin = "https://sync.example.com";
 

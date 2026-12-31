@@ -14,6 +14,8 @@ export {
 
 export { deviceSchema, idSchema, vaultInfoSchema, type Device, type VaultInfo } from "./identity";
 
+export { formatLoginCode, parseLoginCode, type LoginCode } from "./login-code";
+
 export {
 	clientMessageSchema,
 	serverMessageSchema,

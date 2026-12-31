@@ -1,8 +1,15 @@
 import type { Device, Snapshot, VaultInfo } from "@cf-sync/protocol";
-import type { App, Setting, SettingDefinitionItem, SettingGroupItem } from "obsidian";
+import type {
+	App,
+	Setting,
+	SettingDefinitionItem,
+	SettingDefinitionList,
+	SettingGroupItem,
+} from "obsidian";
 
 import { t } from "../../i18n";
 import type { PluginController } from "../plugin-controller";
+import { ExclusionSuggestModal } from "./exclusion-suggest-modal";
 
 /** Remote values cached across re-renders, because setting definitions are built synchronously. */
 export class RemoteValue<T> {
@@ -29,10 +36,6 @@ export class RemoteValue<T> {
 		return () => {
 			active = false;
 		};
-	}
-
-	clear(): void {
-		this.value = undefined;
 	}
 }
 
@@ -68,6 +71,7 @@ export function remoteSettingDefinitions(
 		},
 		{
 			name: t(($) => $.ui.createRemoteVault),
+			desc: t(($) => $.ui.createRemoteVaultDescription),
 			render: (setting) => renderCreateVault(setting, controller, refresh),
 		},
 		{
@@ -96,18 +100,7 @@ function snapshotSettingDefinitions(
 	update: () => void,
 ): SettingDefinitionItem[] {
 	return [
-		{
-			name: t(($) => $.ui.excludedPaths),
-			desc: t(($) => $.ui.excludedPathsDescription),
-			render: (setting) => {
-				if (snapshot.value === undefined) {
-					return snapshot.request(controller, update);
-				}
-
-				renderExclusions(setting, controller, refresh, snapshot.value);
-				return undefined;
-			},
-		},
+		exclusionsDefinition(app, controller, snapshot, refresh, update),
 		{
 			type: "list",
 			heading: t(($) => $.ui.conflictFiles),
@@ -117,6 +110,55 @@ function snapshotSettingDefinitions(
 			),
 		},
 	];
+}
+
+function exclusionsDefinition(
+	app: App,
+	controller: PluginController,
+	snapshot: RemoteValue<Snapshot>,
+	refresh: () => void,
+	update: () => void,
+): SettingDefinitionList {
+	const definition: SettingDefinitionList = {
+		type: "list",
+		heading: t(($) => $.ui.excludedPaths),
+		emptyState: t(($) => $.ui.noExcludedPaths),
+		items: remoteItems(controller, snapshot, update, (value) =>
+			value.exclusions.map((path) => ({ name: path })),
+		),
+	};
+	const exclusions = snapshot.value?.exclusions;
+
+	// Deleting and adding edit the loaded list, so the loading placeholder must not offer them.
+	if (exclusions === undefined) {
+		return definition;
+	}
+
+	definition.onDelete = (index) => {
+		saveExclusions(
+			controller,
+			refresh,
+			exclusions.filter((_path, position) => position !== index),
+		);
+	};
+	definition.addItem = {
+		name: t(($) => $.ui.addExcludedPath),
+		action: () => {
+			const modal = new ExclusionSuggestModal(app, exclusions, (path) => {
+				saveExclusions(controller, refresh, [...exclusions, path]);
+			});
+			modal.open();
+		},
+	};
+
+	return definition;
+}
+
+function saveExclusions(controller: PluginController, refresh: () => void, paths: string[]) {
+	void controller.run(async () => {
+		await controller.saveExclusions(paths);
+		refresh();
+	});
 }
 
 /** Settings search also builds definitions, so loading starts only when the placeholder row renders. */
@@ -144,8 +186,14 @@ function deviceItem(
 	controller: PluginController,
 	refresh: () => void,
 ): SettingGroupItem {
+	let name = device.name;
+
+	if (device.id === controller.config.deviceId) {
+		name = t(($) => $.ui.currentDevice, { name: device.name });
+	}
+
 	return {
-		name: device.name,
+		name,
 		desc: device.id,
 		render: (setting) => {
 			setting.addButton((button) =>
@@ -221,7 +269,7 @@ function renderCreateVault(setting: Setting, controller: PluginController, refre
 	let name = "";
 	setting
 		.addText((input) =>
-			input.onChange((value) => {
+			input.setPlaceholder(t(($) => $.ui.vaultName)).onChange((value) => {
 				name = value.trim();
 			}),
 		)
@@ -233,33 +281,6 @@ function renderCreateVault(setting: Setting, controller: PluginController, refre
 					}
 
 					await controller.account().createVault(name);
-					refresh();
-				});
-			}),
-		);
-}
-
-function renderExclusions(
-	setting: Setting,
-	controller: PluginController,
-	refresh: () => void,
-	snapshot: Snapshot,
-) {
-	let exclusions = snapshot.exclusions.join("\n");
-	setting
-		.addTextArea((input) =>
-			input.setValue(exclusions).onChange((value) => {
-				exclusions = value;
-			}),
-		)
-		.addButton((button) =>
-			button.setButtonText(t(($) => $.ui.save)).onClick(() => {
-				void controller.run(async () => {
-					const paths = exclusions
-						.split("\n")
-						.map((path) => path.trim())
-						.filter(Boolean);
-					await controller.saveExclusions(paths);
 					refresh();
 				});
 			}),

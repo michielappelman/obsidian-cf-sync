@@ -10,14 +10,18 @@ export function jsonStream(value: unknown): ReadableStream<Uint8Array> {
 	return body!;
 }
 
-export async function readOperation(stream: ReadableStream<Uint8Array> | null): Promise<Operation> {
-	let value: unknown;
-
+export async function readJson(body: Request | Response): Promise<unknown> {
 	try {
-		value = await new Response(stream).json();
-	} catch {
-		throw new ApplicationError("invalid-input", "Invalid JSON");
-	}
+		return await body.json();
+	} catch (error) {
+		if (error instanceof SyntaxError) {
+			throw new ApplicationError("invalid-input", "Invalid JSON");
+		}
 
-	return v.parse(operationSchema, value);
+		throw error;
+	}
+}
+
+export async function readOperation(stream: ReadableStream<Uint8Array> | null): Promise<Operation> {
+	return v.parse(operationSchema, await readJson(new Response(stream)));
 }

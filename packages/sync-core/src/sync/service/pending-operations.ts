@@ -1,4 +1,4 @@
-import type { Content, FileRecord, Operation, OperationResult } from "@cf-sync/protocol";
+import type { BlobRef, Content, FileRecord, Operation, OperationResult } from "@cf-sync/protocol";
 import { fromUint8Array, toUint8Array } from "js-base64";
 import * as Y from "yjs";
 
@@ -40,6 +40,48 @@ export function appendContent(state: LocalState, operation: Operation): void {
 	}
 
 	state.pending.push(operation);
+}
+
+export function isDeleting(state: LocalState, fileId: string): boolean {
+	return state.pending.some((op) => op.fileId === fileId && op.type === "delete");
+}
+
+export function filesInFlight(state: LocalState): Set<string> {
+	const attempted = new Set(state.attempted);
+	const sent = state.pending.filter((op) => attempted.has(op.opId));
+
+	return new Set(sent.map((op) => op.fileId));
+}
+
+/** True while the server cannot know the file: it has acknowledged nothing, and nothing queued for the file was sent. */
+export function isUnsent(
+	state: LocalState,
+	file: LocalFile,
+	inFlight = filesInFlight(state),
+): boolean {
+	return file.revision === 0 && !inFlight.has(file.id);
+}
+
+export function withdrawOperations(state: LocalState, fileId: string): Operation[] {
+	const withdrawn = state.pending.filter((op) => op.fileId === fileId);
+	for (const operation of withdrawn) {
+		dequeue(state, operation.opId);
+	}
+
+	return withdrawn;
+}
+
+export function dequeue(state: LocalState, opId: string): void {
+	state.pending = state.pending.filter((op) => op.opId !== opId);
+	state.attempted = state.attempted.filter((attempted) => attempted !== opId);
+}
+
+export function attachmentOf(operation: Operation): BlobRef | undefined {
+	if ("content" in operation && operation.content.kind === "blob") {
+		return operation.content.blob;
+	}
+
+	return undefined;
 }
 
 function lastFileOperation(pending: Operation[], fileId: string): Operation | undefined {

@@ -76,7 +76,8 @@ pnpm build
 - `Status check`は依存ジョブが失敗しても実行し、全ジョブが成功した場合だけ成功させる。
 - CIのpush対象は`main`。
 - リリースはeasy-releaseで行う。Releaseワークフローを手動実行するとバージョン更新PRが作られ、マージするとプラグインをGitHub Releaseへ添付し、CLIをnpmへ公開する。CIは再実行しない。
-- バージョンはeasy-releaseが全パッケージの`package.json`と`manifest.json`へ揃えて反映する。タグは`0.1.1`のように`v`を付けない。`versions.json`は`minAppVersion`を変えたときだけ更新する。
+- バージョンはeasy-releaseが全パッケージの`package.json`へ揃えて反映し、正式版のときだけルートの`manifest.json`も更新する。タグは`0.1.1`のように`v`を付けない。`versions.json`は`minAppVersion`を変えたときだけ更新する。
+- プレリリースはReleaseワークフローの`prerelease`に識別子（例: `beta`）を指定して作る。Obsidianはデフォルトブランチのルートにある`manifest.json`を見て全利用者へ更新を配るため、プレリリースではこのファイルを書き換えない。プラグインはBRATで、CLIはnpmの`next`タグで配布する。
 - Workerのデプロイはプラグインのリリースとは別に行う。
 
 ## Git操作

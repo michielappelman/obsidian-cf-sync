@@ -200,21 +200,10 @@ describe("Vault durable synchronization", () => {
 		expect((await s.snapshot()).r2Revision).toBe(1);
 	});
 
-	it("flushes to the stored vault when an alarm runs without the object name", async () => {
+	it("refuses a vault that was not addressed by name", () => {
 		const s = setup();
-		await s.operation(create("a.md", "one"));
-		s.restart(null);
-		await s.alarm();
 
-		expect(s.objects.get(`vaults/${s.vaultId}/files/a.md`)).toBe("one");
-	});
-
-	it("refuses to initialize a vault that was not addressed by name", async () => {
-		const s = setup();
-		s.restart(null);
-
-		await expect(s.snapshot()).rejects.toThrow("Vault Durable Object must be addressed by name");
-		expect(s.storage.data.has("meta")).toBe(false);
+		expect(() => s.restart(null)).toThrow("Vault Durable Object must be addressed by name");
 	});
 
 	it("converges offline text edits and preserves edited content on stale deletion", async () => {
@@ -247,6 +236,18 @@ describe("Vault durable synchronization", () => {
 		expect(result.file?.id).not.toBe(op.fileId);
 		await s.alarm();
 		expect([...s.objects.values()][0]).toMatch(/^base(?:AB|BA)$/u);
+	});
+
+	it("preserves both notes when the conflict copy does not fit beside a long path", async () => {
+		const s = setup();
+		const path = "日本語/".repeat(96) + "report.md";
+		await s.operation(create(path, "first"));
+
+		const result = await s.operation(create(path, "second"));
+		await s.alarm();
+
+		expect(result.conflictReason).toBe("content-preserved");
+		expect(new Set(s.objects.values())).toEqual(new Set(["first", "second"]));
 	});
 
 	it("protects same-path creation, case collisions, stale moves and edits after deletion", async () => {
@@ -288,6 +289,29 @@ describe("Vault durable synchronization", () => {
 		expect(edited.file?.id).not.toBe(a.fileId);
 	});
 
+	it("accepts a move of a deleted file without changing anything", async () => {
+		const s = setup();
+		const a = create("old/a.md", "text");
+		await s.operation(a);
+		await s.operation({
+			type: "delete",
+			opId: crypto.randomUUID(),
+			fileId: a.fileId,
+			baseRevision: 1,
+		});
+
+		const moved = await s.operation({
+			type: "move",
+			opId: crypto.randomUUID(),
+			fileId: a.fileId,
+			basePathRevision: 1,
+			path: "new/a.md",
+		});
+
+		expect(moved).toMatchObject({ file: null, conflict: false, revision: 2 });
+		expect((await s.snapshot()).files).toEqual([]);
+	});
+
 	it("keeps existing R2 copies when excluded and rejects changes under exclusions", async () => {
 		const s = setup();
 		await s.operation(create("folder/a.md", "keep"));
@@ -298,6 +322,40 @@ describe("Vault durable synchronization", () => {
 		});
 		await s.alarm();
 		expect([...s.objects.values()]).toEqual(["keep"]);
+	});
+
+	it("writes an accepted move to R2 when its destination is excluded before the alarm", async () => {
+		const s = setup();
+		const op = create("old.md", "safe");
+		await s.operation(op);
+		await s.alarm();
+		await s.operation({
+			type: "move",
+			opId: crypto.randomUUID(),
+			fileId: op.fileId,
+			basePathRevision: 1,
+			path: "folder/new.md",
+		});
+
+		await s.exclusions(["folder"]);
+		await s.alarm();
+
+		expect(s.objects.get(`vaults/${s.vaultId}/files/folder/new.md`)).toBe("safe");
+		expect(s.objects.has(`vaults/${s.vaultId}/files/old.md`)).toBe(false);
+		expect((await s.snapshot()).r2Revision).toBe(3);
+	});
+
+	it("does not rewrite R2 objects that an exclusion change leaves included", async () => {
+		const s = setup();
+		await s.operation(create("unchanged.md", "safe"));
+		await s.alarm();
+		const put = vi.spyOn(s.env.BUCKET, "put");
+
+		await s.exclusions(["other"]);
+		await s.alarm();
+
+		expect(put).not.toHaveBeenCalled();
+		expect((await s.snapshot()).r2Revision).toBe(2);
 	});
 
 	it("does not remove the old R2 path until the new path is persisted", async () => {
@@ -559,25 +617,6 @@ describe("Durable Object RPC", () => {
 		});
 	});
 
-	it("treats a device revoked by an earlier version as deleted", async () => {
-		const s = accountSetup();
-		const device = { id: crypto.randomUUID(), name: "Laptop" };
-		const vault = { id: crypto.randomUUID(), name: "Notes" };
-		unwrapRpcResult(await s.account.createVault(vault));
-		await s.storage.put(`device:${device.id}`, { ...device, revoked: true });
-
-		expect(unwrapRpcResult(await s.account.devices())).toEqual([]);
-		expect(await s.account.authorizeVaultAccess(device.id, vault.id)).toMatchObject({
-			ok: false,
-			error: { kind: "forbidden" },
-		});
-
-		unwrapRpcResult(await s.account.registerDevice(device));
-
-		expect(unwrapRpcResult(await s.account.devices())).toEqual([device]);
-		unwrapRpcResult(await s.account.authorizeVaultAccess(device.id, vault.id));
-	});
-
 	it("registers and reads account devices and vaults through methods", async () => {
 		const account = new Account(
 			{ storage: new Storage() } as unknown as DurableObjectState,
@@ -733,6 +772,18 @@ describe("realtime synchronization", () => {
 		);
 		await s.alarm();
 		expect(s.objects.get(`vaults/${s.vaultId}/files/live.md`)).toBe("base live");
+	});
+
+	it("logs a rejected WebSocket message without its content", async () => {
+		const s = setup();
+		const ws = socket(s.deviceId);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await s.message(ws as unknown as WebSocket, JSON.stringify({ type: "private-input" }));
+
+		expect(ws.close).toHaveBeenCalledWith(1008, expect.any(String));
+		expect(logged).toHaveBeenCalledExactlyOnceWith({ event: "websocket.message.rejected" });
+		logged.mockRestore();
 	});
 
 	it("logs WS operations without paths or content", async () => {

@@ -1,19 +1,7 @@
-import { TFile, TFolder } from "obsidian";
+import { TFile } from "obsidian";
 import type { Plugin, TAbstractFile } from "obsidian";
 
 import type { PluginController } from "./plugin-controller";
-
-function descendantPaths(file: TAbstractFile): string[] {
-	if (file instanceof TFile) {
-		return [file.path];
-	}
-
-	if (file instanceof TFolder) {
-		return file.children.flatMap(descendantPaths);
-	}
-
-	return [];
-}
 
 async function captureFile(
 	controller: PluginController,
@@ -31,33 +19,31 @@ async function captureFile(
 	}
 }
 
+// Obsidian reports every file inside a deleted or renamed folder with its own event.
+// At the folder's own event the children are already detached (delete) or still carry
+// their old paths (rename), so folders are not expanded here.
+
 async function captureDelete(controller: PluginController, file: TAbstractFile) {
-	if (file instanceof TFile) {
-		const isOwnEvent = await controller.vault.isOwnEvent({ type: "delete", file, path: file.path });
-		if (isOwnEvent) {
-			return;
-		}
+	if (!(file instanceof TFile)) {
+		return;
 	}
 
-	for (const path of descendantPaths(file)) {
+	const path = file.path;
+
+	if (!(await controller.vault.isOwnEvent({ type: "delete", file, path }))) {
 		await controller.engine?.captureDelete(path);
 	}
 }
 
 async function captureRename(controller: PluginController, file: TAbstractFile, oldPath: string) {
-	const path = file.path;
-
-	if (file instanceof TFile) {
-		if (!(await controller.vault.isOwnEvent({ type: "rename", file, path, oldPath }))) {
-			await controller.engine?.captureRename(oldPath, path);
-		}
-
+	if (!(file instanceof TFile)) {
 		return;
 	}
 
-	for (const childPath of descendantPaths(file)) {
-		const previousChildPath = oldPath + childPath.slice(path.length);
-		await controller.engine?.captureRename(previousChildPath, childPath);
+	const path = file.path;
+
+	if (!(await controller.vault.isOwnEvent({ type: "rename", file, path, oldPath }))) {
+		await controller.engine?.captureRename(oldPath, path);
 	}
 }
 

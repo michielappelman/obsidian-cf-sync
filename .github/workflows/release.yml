@@ -7,6 +7,10 @@ on:
         required: true
         type: choice
         options: [patch, minor, major]
+      prerelease:
+        description: Prerelease identifier (e.g. beta). Leave empty for a stable release.
+        required: false
+        type: string
   pull_request:
     types: [closed]
 permissions:
@@ -26,10 +30,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
       - uses: ./.github/actions/setup
-      - uses: shun-shobon/easy-release@6fb967fe0de66ae629160ba29b180e7a424f549d # v0.2.0
+      - uses: shun-shobon/easy-release@e87e73da0014a4aef71456e372113958a160ce41 # v0.4.0
         with:
           mode: prepare
           release-type: ${{ inputs.release_type }}
+          prerelease: ${{ inputs.prerelease }}
 
   draft:
     if: github.event_name == 'pull_request' && github.event.pull_request.merged
@@ -41,11 +46,12 @@ jobs:
       tag: ${{ steps.draft.outputs.tag }}
       commit: ${{ steps.draft.outputs.commit }}
       release-id: ${{ steps.draft.outputs.release-id }}
+      prerelease: ${{ steps.draft.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
-      - uses: shun-shobon/easy-release@6fb967fe0de66ae629160ba29b180e7a424f549d # v0.2.0
+      - uses: shun-shobon/easy-release@e87e73da0014a4aef71456e372113958a160ce41 # v0.4.0
         id: draft
         with:
           mode: draft
@@ -67,7 +73,9 @@ jobs:
       - run: pnpm build:cli
       - name: Publish CLI to npm
         working-directory: packages/cli
-        run: pnpm publish --no-git-checks
+        run: pnpm publish --no-git-checks --tag "$NPM_DIST_TAG"
+        env:
+          NPM_DIST_TAG: ${{ needs.draft.outputs.prerelease == 'true' && 'next' || 'latest' }}
       - name: Attest release assets
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -91,7 +99,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.draft.outputs.commit }}
-      - uses: shun-shobon/easy-release@6fb967fe0de66ae629160ba29b180e7a424f549d # v0.2.0
+      - uses: shun-shobon/easy-release@e87e73da0014a4aef71456e372113958a160ce41 # v0.4.0
         with:
           mode: publish
           release-id: ${{ needs.draft.outputs.release-id }}

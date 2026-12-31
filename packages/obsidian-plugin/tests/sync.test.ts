@@ -423,7 +423,7 @@ describe("persistent synchronization", () => {
 		remote.file.revision = ++server.revision;
 		const save = first.store.save.bind(first.store);
 		first.store.save = async (state, data) => {
-			if (state.incoming == null && data?.key.startsWith("doc:") === true) {
+			if (state.incoming == null && (data?.key.startsWith("doc:") ?? false)) {
 				throw new Error("interrupted after CAS");
 			}
 
@@ -464,7 +464,7 @@ describe("persistent synchronization", () => {
 		remote.file.revision = ++server.revision;
 		const save = first.store.save.bind(first.store);
 		first.store.save = async (state, data) => {
-			if (state.incoming == null && data?.key.startsWith("doc:") === true) {
+			if (state.incoming == null && (data?.key.startsWith("doc:") ?? false)) {
 				throw new Error("interrupted");
 			}
 
@@ -502,7 +502,7 @@ describe("persistent synchronization", () => {
 		remote.file.revision = ++server.revision;
 		const save = first.store.save.bind(first.store);
 		first.store.save = async (state, data) => {
-			if (state.incoming == null && data?.key.startsWith("doc:") === true) {
+			if (state.incoming == null && (data?.key.startsWith("doc:") ?? false)) {
 				throw new Error("interrupted");
 			}
 

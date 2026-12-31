@@ -4,6 +4,11 @@ import { ConnectionError } from "../../domain/connection-error";
 import { t } from "../../i18n";
 import type { ApiPort, SyncSocket } from "../ports/api-port";
 
+export type SyncNotification = Exclude<
+	ServerMessage,
+	{ type: "operation-result" | "operation-error" }
+>;
+
 interface PendingOperation {
 	resolve(result: OperationResult): void;
 	reject(error: unknown): void;
@@ -13,16 +18,16 @@ interface PendingOperation {
 export class SyncConnection {
 	private socket: SyncSocket | undefined;
 	private readonly pending = new Map<string, PendingOperation>();
-	generation = 0;
+	private lifetime = new AbortController();
 
 	constructor(
 		private readonly api: ApiPort,
-		private readonly onMessage: (message: ServerMessage) => void,
+		private readonly onMessage: (message: SyncNotification) => void,
 		private readonly onClose: (error: Error) => void,
 	) {}
 
-	get connected(): boolean {
-		return this.socket !== undefined;
+	get signal(): AbortSignal {
+		return this.lifetime.signal;
 	}
 
 	send(message: ClientMessage): void {
@@ -49,7 +54,8 @@ export class SyncConnection {
 	}
 
 	disconnect(): void {
-		this.generation += 1;
+		this.lifetime.abort();
+		this.lifetime = new AbortController();
 		const socket = this.socket;
 		this.socket = undefined;
 		for (const pending of this.pending.values()) {
@@ -60,17 +66,17 @@ export class SyncConnection {
 		socket?.close();
 	}
 
-	async connect(): Promise<void> {
+	async connect(signal: AbortSignal): Promise<void> {
+		signal.throwIfAborted();
 		if (this.socket) {
 			return;
 		}
 
-		const generation = this.generation;
 		// connect中にonCloseが呼ばれても、awaitを跨いだ後のTSの絞り込みでfalse固定にならないようオブジェクトで持つ
 		const connectState = { closed: false };
 		const socket = await this.api.connect(
 			(message) => {
-				if (generation !== this.generation) {
+				if (signal.aborted) {
 					return;
 				}
 				if (message.type === "operation-error") {
@@ -85,12 +91,12 @@ export class SyncConnection {
 			},
 			(error) => {
 				connectState.closed = true;
-				if (generation === this.generation) {
+				if (!signal.aborted) {
 					this.onClose(error);
 				}
 			},
 		);
-		if (connectState.closed || generation !== this.generation) {
+		if (connectState.closed || signal.aborted) {
 			socket.close();
 			return;
 		}

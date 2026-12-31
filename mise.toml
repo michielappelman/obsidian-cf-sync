@@ -1,6 +1,6 @@
 [tools]
-node = "24.20.0"
-pnpm = "12.3.4"
+node = "26.15.1"
+pnpm = "12.31.0"
 
 [settings]
 lockfile = true

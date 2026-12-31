@@ -7,9 +7,9 @@ import {
 } from "oauth4webapi";
 import * as v from "valibot";
 
-import { httpsUrlSchema, metadataSchema } from "../../domain/auth-state";
 import { t } from "../../i18n";
-import type { HttpRequest, Transport } from "../http/transport";
+import type { HttpRequest, Transport } from "../../infra/http/transport";
+import { httpsUrlSchema, metadataSchema } from "../domain/auth-state";
 
 const resourceSchema = v.object({
 	resource: httpsUrlSchema,

@@ -40,7 +40,6 @@ export async function applyOperation(
 	const state = { current, files, nextRevision: meta.revision + 1 };
 	const outcome = await prepare(context, operation, state);
 
-	// Rejected moves and deletions of missing files change nothing for other devices or R2.
 	if (!outcome.changes) {
 		const result = operationResult(operation, state, meta.revision, outcome);
 		await context.repository.saveOperationResult(result);

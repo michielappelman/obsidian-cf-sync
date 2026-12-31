@@ -1,16 +1,19 @@
 import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough, Readable } from "node:stream";
 
 import * as v from "valibot";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bindingSchema } from "../src/domain/binding";
-import { resolveCredentials } from "../src/infra/config/credentials";
+import { writeConfigEntry } from "../src/infra/config/config-file";
+import { resolveAuthorization } from "../src/infra/config/credentials";
 import { resolveServerUrl } from "../src/infra/config/server-url";
 import { FileVault } from "../src/infra/fs/vault-adapter";
 import { SqliteStore } from "../src/infra/storage/sqlite-store";
 import { lockVault } from "../src/infra/storage/vault-lock";
+import { readLine } from "../src/presentation/terminal";
 import { configure } from "../src/usecase/configure";
 
 const directories: string[] = [];
@@ -22,6 +25,7 @@ async function temporary() {
 }
 
 afterEach(async () => {
+	vi.unstubAllGlobals();
 	await Promise.all(
 		directories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
 	);
@@ -36,17 +40,98 @@ describe("CLI persistence and filesystem", () => {
 			CF_ACCESS_CLIENT_SECRET: "secret",
 		};
 		await configure("https://sync.example", env);
-		expect(await resolveCredentials("https://sync.example", { XDG_CONFIG_HOME: base })).toEqual({
-			clientId: "id",
-			clientSecret: "secret",
+		const authorize = await resolveAuthorization("https://sync.example", {
+			XDG_CONFIG_HOME: base,
+		});
+		expect(await authorize()).toEqual({
+			"CF-Access-Client-Id": "id",
+			"CF-Access-Client-Secret": "secret",
 		});
 		expect((await stat(join(base, "obsidian-cf-sync/config.json"))).mode & 0o777).toBe(0o600);
 		await expect(
-			resolveCredentials("https://sync.example", {
+			resolveAuthorization("https://sync.example", {
 				XDG_CONFIG_HOME: base,
 				CF_ACCESS_CLIENT_ID: "override",
 			}),
-		).rejects.toThrow("Invalid type");
+		).rejects.toThrow("Set both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET");
+	});
+
+	it("別のプロセスが更新したトークンを使い、同じリフレッシュトークンで更新し直さない", async () => {
+		const base = await temporary();
+		const env = { XDG_CONFIG_HOME: base };
+		const origin = "https://sync.example";
+		const registration = {
+			clientId: "client",
+			resource: `${origin}/api`,
+			metadata: {
+				issuer: "https://team.example",
+				authorization_endpoint: "https://team.example/authorize",
+				token_endpoint: "https://team.example/token",
+				registration_endpoint: "https://team.example/register",
+			},
+		};
+		const tokens = (accessToken: string, expiresAt: number) => ({
+			accessToken,
+			refreshToken: `${accessToken}-refresh`,
+			expiresAt,
+		});
+		await writeConfigEntry(origin, { oauth: { registration, tokens: tokens("old", 0) } }, env);
+		const authorize = await resolveAuthorization(origin, env);
+		vi.stubGlobal("fetch", () => Promise.reject(new Error("Unexpected token request")));
+
+		const refreshedElsewhere = tokens("new", Date.now() + 3_600_000);
+		await writeConfigEntry(origin, { oauth: { registration, tokens: refreshedElsewhere } }, env);
+
+		expect(await authorize()).toEqual({ Authorization: "Bearer new" });
+	});
+
+	it("別のプロセスで再ログインしたら、そのクライアント登録でトークンを更新する", async () => {
+		const base = await temporary();
+		const env = { XDG_CONFIG_HOME: base };
+		const origin = "https://sync.example";
+		const login = (clientId: string) => ({
+			oauth: {
+				registration: {
+					clientId,
+					resource: `${origin}/api`,
+					metadata: {
+						issuer: "https://team.example",
+						authorization_endpoint: "https://team.example/authorize",
+						token_endpoint: "https://team.example/token",
+						registration_endpoint: "https://team.example/register",
+					},
+				},
+				tokens: { accessToken: clientId, refreshToken: `${clientId}-refresh`, expiresAt: 0 },
+			},
+		});
+		await writeConfigEntry(origin, login("old-client"), env);
+		const authorize = await resolveAuthorization(origin, env);
+		const bodies: URLSearchParams[] = [];
+		vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+			bodies.push(new URLSearchParams(init.body as string));
+			return Response.json({ access_token: "new", expires_in: 900, token_type: "Bearer" });
+		});
+
+		await writeConfigEntry(origin, login("new-client"), env);
+
+		expect(await authorize()).toEqual({ Authorization: "Bearer new" });
+		expect(bodies.map((body) => body.get("client_id"))).toEqual(["new-client"]);
+		expect(bodies[0]?.get("refresh_token")).toBe("new-client-refresh");
+	});
+
+	it.each([
+		["改行なし", ["code#state"], "code#state"],
+		["改行あり", ["code#state\n", "ignored\n"], "code#state"],
+	])("貼り付けたログインコードを%sでも 1 行として読む", async (_name, chunks, expected) => {
+		const streams = { input: Readable.from(chunks), output: new PassThrough() };
+
+		expect(await readLine("Paste: ", streams)).toBe(expected);
+	});
+
+	it("入力が終わってもログインコードがなければ失敗する", async () => {
+		const streams = { input: Readable.from([]), output: new PassThrough() };
+
+		await expect(readLine("Paste: ", streams)).rejects.toThrow("Input ended");
 	});
 
 	it("rejects symlinks and traversal without editing files outside the Vault", async () => {

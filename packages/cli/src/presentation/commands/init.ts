@@ -1,11 +1,10 @@
-import { defineCommand } from "citty";
-
 import { initializeVault } from "../../usecase/initialize-vault";
+import { defineAction } from "../action";
 import type { CliContext } from "../context";
 import { writeOutput } from "../output";
 
 export function createInitCommand(context: CliContext) {
-	return defineCommand({
+	return defineAction(context, {
 		meta: { name: "init", description: "Connect a directory to an existing Vault" },
 		args: {
 			directory: { type: "positional", description: "Local Vault directory", default: "." },

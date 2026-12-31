@@ -12,16 +12,17 @@ export async function createRuntimeClient(mf: Miniflare, initial: Record<string,
 	}
 
 	const deviceId = crypto.randomUUID();
+	const api = await createRuntimeApi(mf, deviceId);
 	const engine = new SyncEngine({
 		deviceId,
 		deviceName: "Runtime device",
 		vault,
-		api: await createRuntimeApi(mf, deviceId),
+		api,
 		store: new IndexedDbStore(`runtime-${crypto.randomUUID()}`),
 		onStatus: () => {},
 		onConflict: () => {},
 		confirmInitial: () => Promise.resolve(true),
 	});
 
-	return { engine, text: (path: string) => vault.text(path) };
+	return { engine, vault, api, text: (path: string) => vault.text(path) };
 }

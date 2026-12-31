@@ -29,15 +29,23 @@ export class Vault extends DurableObject<Env> {
 	private readonly webhooks: VaultWebhooks;
 	private readonly flush: FlushVault;
 	private readonly maintenance: VaultMaintenance;
+	private readonly vaultId: string;
 
 	constructor(state: DurableObjectState, env: Env) {
 		super(state, env);
 
+		if (state.id.name === undefined) {
+			throw new Error("Vault Durable Object must be addressed by name");
+		}
+
+		this.vaultId = state.id.name;
+
 		this.sockets = new VaultSockets(state);
 		this.webhooks = new VaultWebhooks(state.storage);
 		this.maintenance = new VaultMaintenance(state.storage, this.sockets);
-		this.repository = new VaultRepository(state.storage, this.maintenance, state.id.name);
+		this.repository = new VaultRepository(state.storage, this.maintenance);
 		this.flush = new FlushVault(
+			this.vaultId,
 			this.repository,
 			this.sockets,
 			new R2VaultArchive(env.BUCKET),
@@ -99,8 +107,8 @@ export class Vault extends DurableObject<Env> {
 
 	downloadBlob(key: string): Promise<RpcResult<ReadableStream<Uint8Array>>> {
 		return rpcResult(async () => {
-			const meta = await this.serial(() => this.repository.initialize());
-			const object = await new BlobStorage(this.env.BUCKET, meta.vaultId).get(key);
+			await this.serial(() => this.repository.initialize());
+			const object = await new BlobStorage(this.env.BUCKET, this.vaultId).get(key);
 
 			return object.body;
 		});
@@ -113,8 +121,8 @@ export class Vault extends DurableObject<Env> {
 		sizeHeader: string | null,
 	): Promise<RpcResult<BlobRef>> {
 		return rpcResult(async () => {
-			const meta = await this.serial(() => this.repository.initialize());
-			const blob = await new BlobStorage(this.env.BUCKET, meta.vaultId).upload(
+			await this.serial(() => this.repository.initialize());
+			const blob = await new BlobStorage(this.env.BUCKET, this.vaultId).upload(
 				key,
 				digest,
 				body,
@@ -182,8 +190,9 @@ export class Vault extends DurableObject<Env> {
 			}
 
 			await this.serial(() => this.applySocketOperation(ws, message.operation));
-		} catch (error) {
-			console.error(error);
+		} catch {
+			// The error is not logged: validation and JSON errors quote the rejected message.
+			console.error({ event: "websocket.message.rejected" });
 			this.sockets.disconnect(ws, 1008, "Invalid or rejected sync message");
 		}
 	}
@@ -240,7 +249,7 @@ export class Vault extends DurableObject<Env> {
 		const context = {
 			repository: this.repository,
 			sockets: this.sockets,
-			blobs: new BlobStorage(this.env.BUCKET, meta.vaultId),
+			blobs: new BlobStorage(this.env.BUCKET, this.vaultId),
 		};
 		const result = await applyOperation(context, meta, operation, deviceId);
 
@@ -251,7 +260,7 @@ export class Vault extends DurableObject<Env> {
 
 		console.info({
 			event: "sync.operation.completed",
-			vaultId: meta.vaultId,
+			vaultId: this.vaultId,
 			deviceId,
 			operationId: operation.opId,
 			operationType: operation.type,

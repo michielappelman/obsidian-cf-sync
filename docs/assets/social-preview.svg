@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <rect width="1280" height="640" fill="#faf8f4"/>
+
+  <!-- Copy -->
+  <g font-family="system-ui, -apple-system, 'Helvetica Neue', sans-serif">
+    <text x="80" y="246" font-size="104" font-weight="800" letter-spacing="-3" fill="#1b1724">CF Sync</text>
+    <text x="82" y="310" font-size="34" font-weight="500" fill="#4c4658">Real-time Obsidian sync</text>
+    <text x="82" y="356" font-size="34" font-weight="500" fill="#4c4658">on <tspan fill="#d9620b" font-weight="700">your own Cloudflare</tspan></text>
+
+    <rect x="82" y="404" width="64" height="3" fill="#1b1724"/>
+    <text x="82" y="448" font-size="20" font-weight="500" fill="#6b6478">Concurrent editing · Live cursors</text>
+    <text x="82" y="478" font-size="20" font-weight="500" fill="#6b6478">Offline support · iOS &amp; Android</text>
+
+    <text x="82" y="566" font-family="Menlo, ui-monospace, monospace" font-size="17" fill="#9a93a6">github.com/shun-shobon/obsidian-cf-sync</text>
+  </g>
+
+  <!-- Connections -->
+  <g fill="none" stroke="#d9620b" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="1 9">
+    <path d="M 880 168 C 880 210, 850 220, 850 262"/>
+    <path d="M 1010 168 C 1010 220, 1140 230, 1140 290"/>
+  </g>
+
+  <!-- Cloud node -->
+  <g transform="translate(775 82)" font-family="system-ui, -apple-system, 'Helvetica Neue', sans-serif">
+    <rect width="320" height="86" rx="14" fill="#ffffff" stroke="#1b1724" stroke-width="2"/>
+    <path d="M 32 56 h 34 a 13 13 0 0 0 0 -26 a 18 18 0 0 0 -34 -4 a 14 14 0 0 0 0 30 z" fill="#f38020" transform="translate(0 7)"/>
+    <text x="92" y="38" font-size="21" font-weight="700" fill="#1b1724">Your Cloudflare</text>
+    <text x="92" y="64" font-size="15" font-weight="500" fill="#6b6478">Workers · Durable Objects · R2</text>
+  </g>
+
+  <!-- Desktop editor -->
+  <g transform="translate(640 262)">
+    <rect width="420" height="318" rx="12" fill="#ffffff" stroke="#1b1724" stroke-width="2"/>
+    <path d="M 12 1 h 396 a 11 11 0 0 1 11 11 v 30 h -418 v -30 a 11 11 0 0 1 11 -11 z" fill="#f1eee8"/>
+    <rect x="1" y="42" width="418" height="1.5" fill="#1b1724"/>
+    <circle cx="24" cy="22" r="6" fill="#d9d4cb"/>
+    <circle cx="44" cy="22" r="6" fill="#d9d4cb"/>
+    <circle cx="64" cy="22" r="6" fill="#d9d4cb"/>
+    <text x="92" y="27" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" fill="#4c4658">Weekly notes.md</text>
+
+    <g font-family="Menlo, ui-monospace, monospace" font-size="15" fill="#2b2635">
+      <text x="28" y="90" font-size="22" font-weight="700" font-family="system-ui, -apple-system, sans-serif" fill="#1b1724"># Weekly notes</text>
+
+      <text x="28" y="130"><tspan fill="#7c5cdb">-</tspan> Ship the beta to testers</text>
+
+      <rect x="46" y="146" width="217" height="22" fill="#0f9f6e" fill-opacity="0.16"/>
+      <text x="28" y="162"><tspan fill="#7c5cdb">-</tspan> Review the sync protocol</text>
+      <rect x="263" y="145" width="2.5" height="24" fill="#0f9f6e"/>
+      <g transform="translate(272 146)">
+        <rect width="64" height="22" rx="4" fill="#0f9f6e"/>
+        <text x="9" y="16" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#ffffff">iPhone</text>
+      </g>
+
+      <text x="28" y="194"><tspan fill="#7c5cdb">-</tspan> Test offline edits</text>
+
+      <text x="28" y="240" fill="#6b6478">Notes sync while you ty</text>
+      <rect x="236" y="221" width="2.5" height="24" fill="#d9620b"/>
+      <g transform="translate(236 250)">
+        <rect width="78" height="22" rx="4" fill="#d9620b"/>
+        <text x="9" y="16" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#ffffff">MacBook</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Phone -->
+  <g transform="translate(1084 290)">
+    <rect width="132" height="262" rx="22" fill="#ffffff" stroke="#1b1724" stroke-width="2"/>
+    <rect x="46" y="12" width="40" height="10" rx="5" fill="#1b1724"/>
+    <text x="16" y="52" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#1b1724"># Weekly notes</text>
+    <g fill="#c9c3d1">
+      <rect x="16" y="68" width="86" height="6" rx="3"/>
+      <rect x="16" y="84" width="92" height="6" rx="3" fill="#0f9f6e" fill-opacity="0.45"/>
+      <rect x="16" y="100" width="64" height="6" rx="3"/>
+      <rect x="16" y="124" width="80" height="6" rx="3"/>
+    </g>
+    <rect x="107" y="80" width="2" height="14" fill="#0f9f6e"/>
+    <rect x="96" y="120" width="2" height="14" fill="#d9620b"/>
+    <g fill="#e6e2ea">
+      <rect x="16" y="152" width="96" height="6" rx="3"/>
+      <rect x="16" y="168" width="72" height="6" rx="3"/>
+      <rect x="16" y="184" width="88" height="6" rx="3"/>
+    </g>
+  </g>
+</svg>

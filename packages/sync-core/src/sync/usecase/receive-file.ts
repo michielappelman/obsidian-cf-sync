@@ -1,5 +1,5 @@
-import { conflictPath, digest } from "@cf-sync/protocol";
-import type { FileRecord } from "@cf-sync/protocol";
+import { conflictPath, digest, isExcluded } from "@cf-sync/protocol";
+import type { FileRecord, ServerMessage } from "@cf-sync/protocol";
 import { fromUint8Array, toUint8Array } from "js-base64";
 import * as Y from "yjs";
 
@@ -10,11 +10,14 @@ import type { RestApiPort } from "../ports/api-port";
 import type { StoredData } from "../ports/sync-store";
 import type { VaultPort } from "../ports/vault-port";
 import type { BorrowedDoc, Documents } from "../service/documents";
+import { isTextEdit } from "../service/pending-operations";
 import { adoptReceived } from "../service/snapshot-state";
 import type { SyncState } from "../service/sync-state";
 import type { LocalChanges } from "./local-changes";
 
 const encoder = new TextEncoder();
+
+export type ChangeNotification = Extract<ServerMessage, { type: "changed" | "text" }>;
 
 export interface FetchedFile {
 	file: FileRecord;
@@ -42,13 +45,42 @@ export class ReceiveFile {
 		private readonly changes: LocalChanges,
 	) {}
 
-	async fetch(fileId: string): Promise<FetchedFile> {
+	async fetchChange(message: ChangeNotification, signal?: AbortSignal): Promise<FetchedFile> {
+		const known = this.state.data.files.some((file) => file.id === message.fileId);
+		// A text notification carries only a delta, which an unknown file has nothing to apply to.
+		if (message.type === "text" && known) {
+			return { file: message.file, content: { kind: "text", update: message.update } };
+		}
+
+		return await this.fetch(message.fileId, signal);
+	}
+
+	async applyChange(message: ChangeNotification, fetched: FetchedFile): Promise<boolean> {
+		// Before initial reconciliation the remote path may still belong to an unmatched local file.
+		if (!this.state.data.initialized || this.hasConflictingOperation(message)) {
+			return false;
+		}
+
+		let applied = true;
+		if (!isExcluded(fetched.file.path, this.state.data.exclusions)) {
+			applied = await this.run(fetched);
+		}
+
+		this.state.data.revision = Math.max(this.state.data.revision, message.revision);
+		await this.state.persist();
+
+		return applied;
+	}
+
+	async fetch(fileId: string, signal?: AbortSignal): Promise<FetchedFile> {
 		const document = await this.api.document(fileId);
 
 		if (document.content.kind === "text") {
 			return { file: document.file, content: document.content };
 		}
 
+		// A connection that ended meanwhile must not start a download nobody will use.
+		signal?.throwIfAborted();
 		const bytes = await this.api.download(document.content.blob);
 
 		return { file: document.file, content: { kind: "blob", bytes } };
@@ -75,7 +107,7 @@ export class ReceiveFile {
 			return false;
 		}
 
-		const occupied = await this.preparePath(local, remote);
+		const destination = await this.preparePath(local, remote, disk);
 		// The editor may have detached while this task awaited; then the file needs the write below.
 		if (this.heldByEditor(existing)) {
 			await this.commitReceived(existing, local, fetched, content, local.diskDigest);
@@ -84,14 +116,13 @@ export class ReceiveFile {
 			return true;
 		}
 
-		let expected = disk;
-		if (occupied) {
-			expected = undefined;
-		}
+		await this.saveIncoming(remote, content, destination);
 
-		await this.saveIncoming(remote, content, expected);
-
-		const written = await this.vault.writeIfUnchanged(remote.path, expected?.bytes, content.bytes);
+		const written = await this.vault.writeIfUnchanged(
+			remote.path,
+			destination?.bytes,
+			content.bytes,
+		);
 		if (!written) {
 			await this.captureInterruptedWrite(existing, remote, content);
 
@@ -102,6 +133,13 @@ export class ReceiveFile {
 		content.borrowed?.release();
 
 		return true;
+	}
+
+	private hasConflictingOperation(message: ChangeNotification): boolean {
+		return this.state.data.pending.some(
+			(operation) =>
+				operation.fileId === message.fileId && (message.type !== "text" || !isTextEdit(operation)),
+		);
 	}
 
 	private heldByEditor(local: LocalFile | undefined): local is LocalFile {
@@ -129,8 +167,12 @@ export class ReceiveFile {
 				return false;
 			}
 
-			await this.changes.delete(local.path);
+			await this.changes.delete(local.path, local);
 
+			return true;
+		}
+
+		if (local && (await this.captureDestination(local, remote))) {
 			return true;
 		}
 
@@ -145,6 +187,20 @@ export class ReceiveFile {
 		}
 
 		await this.changes.capture(baseline.path);
+
+		return true;
+	}
+
+	private async captureDestination(local: LocalFile, remote: FileRecord): Promise<boolean> {
+		if (local.path === remote.path || this.state.fileAt(remote.path)) {
+			return false;
+		}
+
+		if (!(await this.vault.exists(remote.path))) {
+			return false;
+		}
+
+		await this.changes.capture(remote.path);
 
 		return true;
 	}
@@ -178,8 +234,12 @@ export class ReceiveFile {
 		return { bytes, digest: await digest(bytes), update, borrowed };
 	}
 
-	private async preparePath(local: LocalFile, remote: FileRecord): Promise<boolean> {
-		let occupant = this.state.data.files.find((file) => file.path === remote.path);
+	private async preparePath(
+		local: LocalFile,
+		remote: FileRecord,
+		disk: DiskFile | undefined,
+	): Promise<DiskFile | undefined> {
+		let occupant = this.state.fileAt(remote.path);
 		if (occupant?.id === local.id) {
 			occupant = undefined;
 		}
@@ -191,9 +251,16 @@ export class ReceiveFile {
 		const needsMove = local.path !== remote.path && (await this.vault.exists(local.path));
 		if (needsMove) {
 			await this.vault.rename(local.path, remote.path);
+
+			return disk;
 		}
 
-		return occupant !== undefined;
+		// The path was read while the other file still held it.
+		if (occupant) {
+			return undefined;
+		}
+
+		return disk;
 	}
 
 	private async protectOccupant(occupant: LocalFile, path: string): Promise<void> {
@@ -251,7 +318,9 @@ export class ReceiveFile {
 
 		const doc = content.borrowed?.doc;
 		if (doc && fetched.content.kind === "text") {
-			Y.applyUpdate(doc, toUint8Array(fetched.content.update), "remote");
+			const update = toUint8Array(fetched.content.update);
+			Y.applyUpdate(doc, update, "remote");
+			this.documents.markReceived(doc, update);
 		}
 
 		Object.assign(local, remote, {

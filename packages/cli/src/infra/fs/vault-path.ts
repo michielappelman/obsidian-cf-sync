@@ -19,7 +19,7 @@ export async function resolveVaultPath(root: string, path: string): Promise<stri
 		current = join(current, part);
 		const stat = await ifExists(lstat(current));
 
-		if (stat?.isSymbolicLink() === true) {
+		if (stat?.isSymbolicLink() ?? false) {
 			throw new Error(`Symbolic link is not supported: ${path}`);
 		}
 	}

@@ -9,7 +9,7 @@ export function writeOutput(
 	value: unknown,
 	text: string,
 ): void {
-	if (json === true) {
+	if (json ?? false) {
 		context.output(JSON.stringify(value));
 		return;
 	}

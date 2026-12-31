@@ -1,6 +1,5 @@
+import type { Transport } from "@cf-sync/sync-core/infra/http/transport";
 import { requestUrl } from "obsidian";
-
-import type { Transport } from "../http/transport";
 
 export const obsidianTransport: Transport = async (request) => {
 	const response = await requestUrl({ ...request, throw: false });
