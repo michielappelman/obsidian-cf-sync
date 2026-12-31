@@ -22,7 +22,13 @@ export const tokenResponseSchema = v.object({
 	),
 });
 
+const tokenErrorSchema = v.object({
+	error: v.string(),
+	error_description: v.optional(v.string()),
+});
+
 type TokenResponse = v.InferOutput<typeof tokenResponseSchema>;
+type TokenResult = { ok: true; tokens: TokenResponse } | { ok: false; reason: string };
 type Tokens = NonNullable<AuthState["tokens"]>;
 
 export class OAuthClient {
@@ -105,7 +111,7 @@ export class OAuthClient {
 		delete this.state.pending;
 		await this.save();
 
-		const response = await this.requestTokens({
+		const result = await this.requestTokens({
 			grant_type: "authorization_code",
 			code,
 			redirect_uri: `${this.origin}/oauth/callback`,
@@ -116,9 +122,11 @@ export class OAuthClient {
 			throw new Error(t(($) => $.errors.loginChanged));
 		}
 
-		if (!response) {
-			throw new Error(t(($) => $.errors.sessionExpired));
+		if (!result.ok) {
+			throw new Error(t(($) => $.errors.loginRejected, { reason: result.reason }));
 		}
+
+		const response = result.tokens;
 
 		if (response.refresh_token === undefined) {
 			throw new Error(t(($) => $.errors.missingRefreshToken));
@@ -147,7 +155,7 @@ export class OAuthClient {
 	}
 
 	private async refresh(current: Tokens): Promise<string> {
-		const response = await this.requestTokens({
+		const result = await this.requestTokens({
 			grant_type: "refresh_token",
 			refresh_token: current.refreshToken,
 		});
@@ -158,13 +166,14 @@ export class OAuthClient {
 			throw new Error(t(($) => $.errors.loginChanged));
 		}
 
-		if (!response) {
+		if (!result.ok) {
 			delete this.state.tokens;
 			await this.save();
 
 			throw new Error(t(($) => $.errors.sessionExpired));
 		}
 
+		const response = result.tokens;
 		const tokens = issuedTokens(response, response.refresh_token ?? current.refreshToken);
 		this.state.tokens = tokens;
 		await this.save();
@@ -179,7 +188,7 @@ export class OAuthClient {
 		await this.save();
 	}
 
-	private async requestTokens(grant: Record<string, string>): Promise<TokenResponse | undefined> {
+	private async requestTokens(grant: Record<string, string>): Promise<TokenResult> {
 		const registration = this.state.registration;
 
 		if (!registration) {
@@ -203,15 +212,31 @@ export class OAuthClient {
 		});
 
 		if (response.status === 400 || response.status === 401) {
-			return undefined;
+			return { ok: false, reason: rejectionReason(response.status, response.text) };
 		}
 
 		if (response.status !== 200) {
 			throw new ConnectionError(t(($) => $.errors.tokenFailed, { status: response.status }));
 		}
 
-		return v.parse(tokenResponseSchema, JSON.parse(response.text));
+		return { ok: true, tokens: v.parse(tokenResponseSchema, JSON.parse(response.text)) };
 	}
+}
+
+function rejectionReason(status: number, text: string): string {
+	const parsed = v.safeParse(v.pipe(v.string(), v.parseJson(), tokenErrorSchema), text);
+
+	if (!parsed.success) {
+		return String(status);
+	}
+
+	const { error, error_description: description } = parsed.output;
+
+	if (description === undefined) {
+		return `${status} ${error}`;
+	}
+
+	return `${status} ${error}: ${description}`;
 }
 
 function issuedTokens(response: TokenResponse, refreshToken: string): Tokens {

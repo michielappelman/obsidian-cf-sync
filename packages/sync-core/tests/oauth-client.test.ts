@@ -109,6 +109,33 @@ describe("Managed OAuth", () => {
 		await expect(client.finish(loginCode)).rejects.toThrow("無効");
 	});
 
+	it.each([
+		[
+			JSON.stringify({ error: "invalid_grant", error_description: "Code expired" }),
+			"400 invalid_grant: Code expired",
+		],
+		[JSON.stringify({ error: "invalid_client" }), "400 invalid_client"],
+		["not JSON", "(400)"],
+	])("shows why the server rejected a login code: %s", async (body, reason) => {
+		const { state, transport } = setup();
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async (request) => {
+				if (request.url === metadata.token_endpoint) {
+					return httpResponse(400, body);
+				}
+
+				return await transport(request);
+			},
+			async () => {},
+		);
+		await client.begin();
+
+		await expect(client.finish(`code#${state.pending!.state}`)).rejects.toThrow(reason);
+		expect(state.tokens).toBeUndefined();
+	});
+
 	it("rejects a mismatching callback without consuming a valid login", async () => {
 		const { client, state, requests } = setup();
 		await client.begin();
