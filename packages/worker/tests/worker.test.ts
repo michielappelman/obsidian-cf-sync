@@ -113,7 +113,9 @@ function setup() {
 			fail = value;
 		},
 		alarm: async () => {
-			const clock = vi.spyOn(Date, "now").mockReturnValue(storage.alarm ?? Date.now());
+			// Alarms fire slightly late, so tasks requested milliseconds apart are due together.
+			const firedAt = (storage.alarm ?? Date.now()) + 1000;
+			const clock = vi.spyOn(Date, "now").mockReturnValue(firedAt);
 
 			try {
 				await vault.alarm();
