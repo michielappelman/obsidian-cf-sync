@@ -4,6 +4,8 @@ import { t } from "../../i18n";
 import type { Transport } from "../../infra/http/transport";
 import { discoverAuthorizationServer } from "./oauth-discovery";
 
+export const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+
 const clientRegistrationSchema = v.object({
 	client_id: v.pipe(v.string(), v.minLength(1)),
 });
@@ -19,7 +21,7 @@ export async function registerClient(origin: string, transport: Transport) {
 			resource,
 			client_name: "Obsidian CF Sync",
 			redirect_uris: [`${origin}/oauth/callback`],
-			grant_types: ["authorization_code", "refresh_token"],
+			grant_types: ["authorization_code", "refresh_token", DEVICE_CODE_GRANT],
 			response_types: ["code"],
 			token_endpoint_auth_method: "none",
 		}),

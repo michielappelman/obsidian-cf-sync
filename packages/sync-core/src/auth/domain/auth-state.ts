@@ -10,6 +10,7 @@ export const metadataSchema = v.object({
 	authorization_endpoint: httpsUrlSchema,
 	token_endpoint: httpsUrlSchema,
 	registration_endpoint: httpsUrlSchema,
+	device_authorization_endpoint: v.optional(httpsUrlSchema),
 });
 
 const registrationSchema = v.object({
@@ -35,5 +36,7 @@ export const authStateSchema = v.object({
 	pending: v.optional(pendingLoginSchema),
 	tokens: v.optional(tokensSchema),
 });
+
+export type Registration = v.InferOutput<typeof registrationSchema>;
 
 export type AuthState = v.InferOutput<typeof authStateSchema>;

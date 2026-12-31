@@ -391,3 +391,124 @@ describe("authentication validation", () => {
 		expect(state).toEqual({});
 	});
 });
+
+describe("device login", () => {
+	const deviceEndpoint = "https://team.cloudflareaccess.com/device";
+	const pending = httpResponse(400, JSON.stringify({ error: "authorization_pending" }));
+	const slowDown = httpResponse(400, JSON.stringify({ error: "slow_down" }));
+	const approved = httpResponse(
+		200,
+		tokenResponse({ access_token: "device-token", refresh_token: "device-refresh" }),
+	);
+
+	function deviceSetup(
+		polls: (HttpResponse | Error)[],
+		state: AuthState = {},
+		authorization = httpResponse(
+			200,
+			JSON.stringify({
+				device_code: "secret-device-code",
+				user_code: "ABC-DEF",
+				verification_uri: deviceEndpoint,
+				expires_in: 600,
+				interval: 5,
+			}),
+		),
+	) {
+		const { transport } = setup();
+		const requests: HttpRequest[] = [];
+		const client = new OAuthClient(
+			"https://sync.example.com",
+			state,
+			async (request) => {
+				requests.push(request);
+
+				if (request.url === deviceEndpoint) {
+					return authorization;
+				}
+
+				if (request.url === metadata.token_endpoint) {
+					const next = polls.shift()!;
+					if (next instanceof Error) {
+						throw next;
+					}
+					return next;
+				}
+
+				const response = await transport(request);
+				if (response.text === JSON.stringify(metadata)) {
+					const text = JSON.stringify({
+						...metadata,
+						device_authorization_endpoint: deviceEndpoint,
+					});
+					return { ...response, text };
+				}
+				return response;
+			},
+			async () => {},
+		);
+
+		return { client, state, requests };
+	}
+
+	it("polls through pending, slow-down and dropped connections until the login is approved", async () => {
+		const { client, state, requests } = deviceSetup([
+			pending,
+			slowDown,
+			new Error("connection lost"),
+			approved,
+		]);
+		const login = await client.beginDevice();
+		expect(login).toMatchObject({ userCode: "ABC-DEF", url: deviceEndpoint });
+		const wait = vi.fn(async () => true);
+
+		expect(await client.finishDevice(login, wait)).toBe(true);
+
+		expect(wait.mock.calls).toEqual([[5000], [5000], [10_000], [10_000]]);
+		expect(await client.token()).toBe("device-token");
+		expect(state.registration?.clientId).toBe("client");
+		const poll = new URLSearchParams(requests.at(-1)!.body as string);
+		expect(Object.fromEntries(poll)).toEqual({
+			grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+			device_code: "secret-device-code",
+			client_id: "client",
+			resource,
+		});
+	});
+
+	it("keeps the current login when the user denies or abandons a new one", async () => {
+		const state = loggedInWithExpiredToken();
+		const before = structuredClone(state);
+		const denied = httpResponse(400, JSON.stringify({ error: "access_denied" }));
+		const { client } = deviceSetup([denied], state);
+		const login = await client.beginDevice();
+
+		await expect(client.finishDevice(login, async () => true)).rejects.toThrow("access_denied");
+		expect(await client.finishDevice(login, async () => false)).toBe(false);
+		expect(state).toEqual(before);
+	});
+
+	it("stops polling once the login has expired or the user logged out", async () => {
+		const { client, state } = deviceSetup([approved]);
+		const login = await client.beginDevice();
+
+		await expect(
+			client.finishDevice({ ...login, expiresAt: Date.now() - 1 }, async () => true),
+		).rejects.toThrow("期限");
+		await expect(
+			client.finishDevice(login, async () => {
+				await client.logout();
+				return true;
+			}),
+		).rejects.toThrow("変更");
+		expect(state.tokens).toBeUndefined();
+	});
+
+	it("names the Access setting when device authorization is off", async () => {
+		const off = httpResponse(400, JSON.stringify({ error: "unauthorized_client" }));
+		const { client } = deviceSetup([], {}, off);
+
+		await expect(client.beginDevice()).rejects.toThrow("Allow device authorization");
+		await expect(setup().client.beginDevice()).rejects.toThrow("Allow device authorization");
+	});
+});

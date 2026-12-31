@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/b756b66e-3c62-4bcb-9710-f038a03f7667
 
 1. CloudflareでR2を有効にし、`packages/worker/cloudflare.config.ts`の`BUCKET`バインディングの`name`を自分のバケット名へ変更します。新規作成には`pnpm --filter @cf-sync/worker exec cf r2 buckets create --name <バケット名>`を使います。
 2. `packages/worker/cloudflare.config.ts`の`domains`に自分のHTTPSホスト名を設定します。デプロイ時にWorkerのカスタムドメインとして割り当てられます。プラグインにはパスを含まないこのオリジンを設定します。
-3. Accessのself-hosted applicationで同期APIの`/api/*`を保護し、自分のメールアドレスだけを許可します。Managed OAuthを有効にします。
+3. Accessのself-hosted applicationで同期APIの`/api/*`を保護し、自分のメールアドレスだけを許可します。Managed OAuthと、プラグインのログインに使う**Allow device authorization**を有効にします。
 4. OAuthの許可リダイレクトURIを`https://<ホスト名>/oauth/callback`に設定します。
 5. アクセストークンの寿命は15分、Grant sessionは30日を希望値として設定します。
 6. 以下のWorkerシークレットを`packages/worker/.dev.vars`に記載します。`cf dev`はローカルでこれを読み込み、下記のデプロイコマンドがアップロードします。
@@ -51,7 +51,7 @@ pnpm --filter @cf-sync/worker exec cf deploy --secrets-file .dev.vars
 Obsidianの**設定 → コミュニティプラグイン → 閲覧**から**CF Sync**を検索し、インストールして有効化します。制限モードが有効な場合は、先にコミュニティプラグインを有効にしてください。
 
 1. CF Sync設定にサーバーURLと端末名を設定し、ログインします。
-2. ブラウザのAccess認証を終え、ページに表示されたログインコードをObsidianに貼り付けます。
+2. ブラウザのリンクを開き、Obsidianと同じコードが表示されていることを確認して、ログインを承認します。
 3. 最初の端末でリモートVaultを作成します。追加端末では同じリモートVaultを選びます。
 4. 既存ファイルが競合する場合は、初回の確認画面を確認します。異なる内容は別名で保持します。
 

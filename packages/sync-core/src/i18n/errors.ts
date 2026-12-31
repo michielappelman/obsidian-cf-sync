@@ -12,7 +12,9 @@ export const enErrors = {
 	apiFailed: "Sync API error ({{status}})",
 	noteNotUtf8: "{{path}} is not UTF-8 text and cannot be synced as a note.",
 	loginExpired: "The login request is invalid or has expired.",
-	loginRejected: "Cloudflare Access rejected the login code ({{reason}}).",
+	loginRejected: "Cloudflare Access rejected the login ({{reason}}).",
+	deviceLoginUnavailable:
+		"Turn on “Allow device authorization” for the sync server’s Cloudflare Access application.",
 	loginRequired: "Login is required.",
 	startLogin: "Start the login process first.",
 	authUnavailable: "Could not connect to the authentication server.",
@@ -41,7 +43,9 @@ export const jaErrors = {
 	apiFailed: "同期 API エラー ({{status}})",
 	noteNotUtf8: "{{path}} は UTF-8 のテキストではないため、ノートとして同期できません",
 	loginExpired: "ログイン要求が無効または期限切れです",
-	loginRejected: "Cloudflare Accessがログインコードを拒否しました ({{reason}})",
+	loginRejected: "Cloudflare Accessがログインを拒否しました ({{reason}})",
+	deviceLoginUnavailable:
+		"同期サーバーのCloudflare Accessアプリケーションで「Allow device authorization」を有効にしてください",
 	loginRequired: "ログインが必要です",
 	startLogin: "ログインを開始してください",
 	authUnavailable: "認証サーバーに接続できません",

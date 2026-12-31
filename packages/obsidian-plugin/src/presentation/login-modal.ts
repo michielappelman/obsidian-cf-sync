@@ -1,42 +1,36 @@
+import type { DeviceLogin } from "@cf-sync/sync-core/auth/infra/oauth-client";
 import { Modal, Platform, Setting } from "obsidian";
-import type { App, ButtonComponent } from "obsidian";
+import type { App } from "obsidian";
 
 import { t } from "../i18n";
 
+const VISIBILITY_CHECK_MS = 500;
+
 export interface LoginActions {
-	prepare: () => Promise<string>;
-	finish: (loginCode: string) => Promise<void>;
-	report: (error: unknown) => void;
+	prepare: () => Promise<DeviceLogin>;
+	finish: (login: DeviceLogin, wait: (ms: number) => Promise<boolean>) => Promise<void>;
 }
 
 class LoginModal extends Modal {
-	readonly closed: Promise<void>;
 	private isClosed = false;
-	private resolveClosed!: () => void;
-
-	constructor(
-		app: App,
-		private readonly actions: LoginActions,
-	) {
-		super(app);
-		this.closed = new Promise((resolve) => {
-			this.resolveClosed = resolve;
-		});
-	}
 
 	override onOpen() {
 		this.titleEl.setText(t(($) => $.ui.loginInBrowser));
 		this.contentEl.createEl("p", { text: t(($) => $.ui.preparingLogin) });
 	}
 
-	ready(url: string) {
+	ready(login: DeviceLogin) {
 		if (this.isClosed) {
 			return;
 		}
 
 		this.contentEl.empty();
-		this.renderBrowserStep(url);
-		this.renderCodeStep();
+		new Setting(this.contentEl)
+			.setName(t(($) => $.ui.confirmCodeStep))
+			.setDesc(t(($) => $.ui.confirmCodeDescription))
+			.controlEl.createEl("strong", { text: login.userCode });
+		this.renderBrowserStep(login.url);
+		this.contentEl.createEl("p", { text: t(($) => $.ui.waitingForApproval) });
 	}
 
 	private renderBrowserStep(url: string) {
@@ -56,68 +50,41 @@ class LoginModal extends Modal {
 		});
 	}
 
-	private renderCodeStep() {
-		let loginCode = "";
-		let submitButton: ButtonComponent | undefined;
-		const submit = () => {
-			if (submitButton) {
-				void this.submit(loginCode, submitButton);
-			}
-		};
+	/** Resolves to false once the dialog is closed. */
+	async wait(ms: number): Promise<boolean> {
+		await sleep(ms);
 
-		new Setting(this.contentEl)
-			.setName(t(($) => $.ui.loginCodeStep))
-			.setDesc(t(($) => $.ui.loginCodeDescription))
-			.addText((input) => {
-				input.setPlaceholder(t(($) => $.ui.loginCode)).onChange((value) => {
-					loginCode = value;
-				});
-				input.inputEl.addEventListener("keydown", (event) => {
-					if (event.key === "Enter") {
-						submit();
-					}
-				});
-			})
-			.addButton((button) => {
-				submitButton = button;
-				button
-					.setButtonText(t(($) => $.ui.finishLogin))
-					.setCta()
-					.onClick(submit);
-			});
-	}
-
-	private async submit(loginCode: string, button: ButtonComponent) {
-		button.setDisabled(true);
-
-		try {
-			await this.actions.finish(loginCode);
-			this.close();
-		} catch (error) {
-			this.actions.report(error);
-		} finally {
-			button.setDisabled(false);
+		// A phone suspends the app while the browser is open. A response lost that way could be the
+		// one carrying the tokens, which are issued only once.
+		while (!this.isClosed && document.visibilityState === "hidden") {
+			await sleep(VISIBILITY_CHECK_MS);
 		}
+
+		return !this.isClosed;
 	}
 
 	override onClose() {
 		this.isClosed = true;
 		this.contentEl.empty();
-		this.resolveClosed();
 	}
 }
 
-/** Resolves once the dialog is closed, whether or not the login finished. */
+/** Resolves once the login finished or the dialog was closed. */
 export async function loginInBrowser(app: App, actions: LoginActions): Promise<void> {
-	const modal = new LoginModal(app, actions);
+	const modal = new LoginModal(app);
 	modal.open();
 
 	try {
-		modal.ready(await actions.prepare());
-	} catch (error) {
+		const login = await actions.prepare();
+		modal.ready(login);
+		await actions.finish(login, (ms) => modal.wait(ms));
+	} finally {
 		modal.close();
-		throw error;
 	}
+}
 
-	await modal.closed;
+async function sleep(ms: number): Promise<void> {
+	await new Promise((resolve) => {
+		window.setTimeout(resolve, ms);
+	});
 }

@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import { OAuthClient } from "@cf-sync/sync-core/auth/infra/oauth-client";
+import type { DeviceLogin } from "@cf-sync/sync-core/auth/infra/oauth-client";
 import { AccountApi } from "@cf-sync/sync-core/infra/http/server-api";
 import { SyncEngine } from "@cf-sync/sync-core/sync/usecase/sync-engine";
 import type { App } from "obsidian";
@@ -70,8 +71,8 @@ it("ログアウト後にファイルを追加しても、ログインが必要�
 	await controller.engine!.dispose();
 });
 
-it("ログインコードを受け付けた後の端末登録の失敗は、ログイン画面を閉じてから知らせる", async () => {
-	vi.spyOn(OAuthClient.prototype, "finish").mockResolvedValue();
+it("ログインが承認された後の端末登録の失敗は、ログイン画面を閉じてから知らせる", async () => {
+	vi.spyOn(OAuthClient.prototype, "finishDevice").mockResolvedValue(true);
 	vi.spyOn(AccountApi.prototype, "registerDevice").mockRejectedValue(
 		new Error("Registration failed"),
 	);
@@ -84,7 +85,9 @@ it("ログインコードを受け付けた後の端末登録の失敗は、ロ�
 	);
 	await controller.login();
 
-	await expect(loginModal.actions!.finish("code#state")).resolves.toBeUndefined();
+	await expect(
+		loginModal.actions!.finish({} as DeviceLogin, async () => true),
+	).resolves.toBeUndefined();
 
 	await vi.waitFor(() => expect(displayed.at(-1)).toEqual(["error", "Registration failed"]));
 });

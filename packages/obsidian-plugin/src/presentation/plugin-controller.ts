@@ -71,15 +71,15 @@ export class PluginController {
 		let completion = Promise.resolve();
 
 		await loginInBrowser(this.app, {
-			prepare: () => this.authentication().begin(),
-			finish: async (loginCode) => {
-				await this.authentication().finish(loginCode);
+			prepare: () => this.authentication().beginDevice(),
+			finish: async (login, wait) => {
+				const finished = await this.authentication().finishDevice(login, wait);
 
-				// The login code is consumed at this point. Keeping the dialog open for a later failure
-				// would only let the user paste a code that can no longer be used.
-				completion = this.run(() => this.completeLogin());
+				// Not awaited here, so the dialog closes before a failed registration is reported.
+				if (finished) {
+					completion = this.run(() => this.completeLogin());
+				}
 			},
-			report: (error) => this.report(error),
 		});
 
 		await completion;

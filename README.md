@@ -32,9 +32,10 @@ Clone this repository and install dependencies with `pnpm install --frozen-lockf
 1. Enable R2 in Cloudflare and set the `BUCKET` binding's `name` in `packages/worker/cloudflare.config.ts` to your bucket name. To create a bucket, run `pnpm --filter @cf-sync/worker exec cf r2 buckets create --name <bucket-name>`.
 2. Set `domains` in `packages/worker/cloudflare.config.ts` to your HTTPS hostname; it is assigned to the Worker as a custom domain on deploy. Use this origin, without a path, as the server URL in the plugin.
 3. Protect the sync API at both `/api` and `/api/*` with an Access self-hosted application, allow only your email address, and enable Managed OAuth. The plugin starts sign-in at `/api`, which `/api/*` alone does not cover.
-4. Set the allowed OAuth redirect URI to `https://<hostname>/oauth/callback`.
-5. Set the desired access token lifetime to 15 minutes and the Grant session duration to 30 days.
-6. Put the Worker secrets below in `packages/worker/.dev.vars`. `cf dev` reads them locally, and the deploy command below uploads them.
+4. In the application’s OAuth settings, turn on **Allow device authorization**, which the plugin uses to sign in.
+5. Set the allowed OAuth redirect URI to `https://<hostname>/oauth/callback`.
+6. Set the desired access token lifetime to 15 minutes and the Grant session duration to 30 days.
+7. Put the Worker secrets below in `packages/worker/.dev.vars`. `cf dev` reads them locally, and the deploy command below uploads them.
 
 | Variable             | Value                                                                      |
 | -------------------- | -------------------------------------------------------------------------- |
@@ -59,7 +60,7 @@ pnpm --filter @cf-sync/worker exec cf deploy --secrets-file .dev.vars
 In Obsidian, open **Settings → Community plugins → Browse**, search for **CF Sync**, and install and enable it. If restricted mode is on, turn on community plugins first.
 
 1. Enter your server URL and device name in the CF Sync settings, then sign in.
-2. Complete Access authentication in your browser, then paste the login code shown on the page into Obsidian.
+2. Open the browser link, check that it shows the same code as Obsidian, and approve the login.
 3. Create a remote vault on your first device. Select the same remote vault on additional devices.
 4. If existing files conflict, review the initial confirmation screen. Files with different contents are kept under separate names.
 

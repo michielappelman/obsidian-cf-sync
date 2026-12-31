@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-cf-sync",
-	"version": "0.4.1-beta.1",
+	"version": "0.4.1-beta.2",
 	"description": "Synchronize a local Vault with CF Sync without Obsidian",
 	"license": "MIT",
 	"repository": {

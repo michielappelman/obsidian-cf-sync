@@ -6,7 +6,7 @@
 
 Accessは`/api/*`を保護し、同期を許可する利用者をポリシーで制限する。WorkerはJWTの署名・issuer・audience・有効期限・`sub`を検証し、emailは照合しない。Account DOが端末とVaultの登録を管理し、Vault DOが同期状態を管理する。Workerは端末とVaultの登録を確認してから、Vault IDを名前としてVault DOを取得し、検証済みの端末IDをRPCメソッドへ渡す。Vault DOは自身の名前でVaultを特定し、端末の登録を確認しない。
 
-`/oauth/callback`は公開HTTPS中間ページで、認可コードとstateを`code#state`形式のログインコードとして表示する。利用者がプラグインまたはCLIへ貼り付け、クライアントはstateを照合してからPKCE verifierでコードを交換する。OAuthエラーのときはログインコードを表示しない。外部ブラウザとクライアントでCookieを共有する前提は置かない。
+`/oauth/callback`は公開HTTPS中間ページで、認可コードとstateを`code#state`形式のログインコードとして表示する。利用者がCLIへ貼り付け、CLIはstateを照合してからPKCE verifierでコードを交換する。OAuthエラーのときはログインコードを表示しない。外部ブラウザとクライアントでCookieを共有する前提は置かない。プラグインはデバイス認可（RFC 8628）を使い、承認されるまでトークンエンドポイントへ問い合わせる。アプリが非表示の間は問い合わせない。
 
 `/ws`はAccessの通常ログインを通さず、WorkerとDOが接続券を検証する。接続券は端末・Vaultに紐づき、30秒間有効で一度だけ使える。接続後の時間制限は設けず、Accessの認証期限だけでは既存接続を切断しない。端末の削除時は既存接続を閉じ、未使用の接続券を破棄する。HTTP操作と再接続には認証が必要である。
 

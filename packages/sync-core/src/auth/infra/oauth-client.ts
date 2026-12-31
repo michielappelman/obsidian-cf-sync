@@ -9,8 +9,9 @@ import * as v from "valibot";
 import { ConnectionError } from "../../domain/connection-error";
 import { t } from "../../i18n";
 import type { Transport } from "../../infra/http/transport";
-import type { AuthState } from "../domain/auth-state";
-import { registerClient } from "./oauth-provider";
+import { httpsUrlSchema } from "../domain/auth-state";
+import type { AuthState, Registration } from "../domain/auth-state";
+import { DEVICE_CODE_GRANT, registerClient } from "./oauth-provider";
 
 export const tokenResponseSchema = v.object({
 	access_token: v.pipe(v.string(), v.minLength(1)),
@@ -27,8 +28,29 @@ const tokenErrorSchema = v.object({
 	error_description: v.optional(v.string()),
 });
 
+const deviceAuthorizationSchema = v.object({
+	device_code: v.pipe(v.string(), v.minLength(1)),
+	user_code: v.pipe(v.string(), v.minLength(1)),
+	verification_uri: httpsUrlSchema,
+	verification_uri_complete: v.optional(httpsUrlSchema),
+	expires_in: v.pipe(v.number(), v.finite(), v.gtValue(0)),
+	interval: v.optional(v.pipe(v.number(), v.finite(), v.gtValue(0)), 5),
+});
+
+/** A login the user approves in the browser by comparing `userCode`. */
+export interface DeviceLogin {
+	userCode: string;
+	url: string;
+	deviceCode: string;
+	intervalMs: number;
+	expiresAt: number;
+	registration: Registration;
+}
+
 type TokenResponse = v.InferOutput<typeof tokenResponseSchema>;
-type TokenResult = { ok: true; tokens: TokenResponse } | { ok: false; reason: string };
+type TokenResult =
+	| { ok: true; tokens: TokenResponse }
+	| { ok: false; error?: string; reason: string };
 type Tokens = NonNullable<AuthState["tokens"]>;
 
 export class OAuthClient {
@@ -136,6 +158,105 @@ export class OAuthClient {
 		await this.save();
 	}
 
+	async beginDevice(): Promise<DeviceLogin> {
+		// Kept out of the state until the login succeeds: current tokens belong to the current client.
+		const registration = await registerClient(this.origin, this.transport);
+		const endpoint = registration.metadata.device_authorization_endpoint;
+
+		if (endpoint === undefined) {
+			throw new Error(t(($) => $.errors.deviceLoginUnavailable));
+		}
+
+		const response = await this.postForm(endpoint, {
+			client_id: registration.clientId,
+			resource: registration.resource,
+		});
+
+		if (response.status !== 200) {
+			const { error, reason } = rejection(response.status, response.text);
+
+			if (error === "unauthorized_client") {
+				throw new Error(t(($) => $.errors.deviceLoginUnavailable));
+			}
+
+			throw new Error(t(($) => $.errors.loginRejected, { reason }));
+		}
+
+		const device = v.parse(deviceAuthorizationSchema, JSON.parse(response.text));
+
+		return {
+			userCode: device.user_code,
+			url: device.verification_uri_complete ?? device.verification_uri,
+			deviceCode: device.device_code,
+			intervalMs: device.interval * 1000,
+			expiresAt: Date.now() + device.expires_in * 1000,
+			registration,
+		};
+	}
+
+	/**
+	 * Polls until the user approves the login. `wait` resolves to false when the login was abandoned.
+	 * Returns whether the login finished.
+	 */
+	async finishDevice(login: DeviceLogin, wait: (ms: number) => Promise<boolean>): Promise<boolean> {
+		const generation = ++this.generation;
+		let interval = login.intervalMs;
+
+		while (await wait(interval)) {
+			if (generation !== this.generation) {
+				throw new Error(t(($) => $.errors.loginChanged));
+			}
+
+			if (Date.now() > login.expiresAt) {
+				throw new Error(t(($) => $.errors.loginExpired));
+			}
+
+			const result = await this.pollDevice(login);
+
+			if (generation !== this.generation) {
+				throw new Error(t(($) => $.errors.loginChanged));
+			}
+
+			if (result.ok) {
+				const { refresh_token: refreshToken } = result.tokens;
+
+				if (refreshToken === undefined) {
+					throw new Error(t(($) => $.errors.missingRefreshToken));
+				}
+
+				this.state.registration = login.registration;
+				this.state.tokens = issuedTokens(result.tokens, refreshToken);
+				await this.save();
+
+				return true;
+			}
+
+			if (result.error === "slow_down") {
+				interval += 5000;
+			} else if (result.error !== "authorization_pending") {
+				throw new Error(t(($) => $.errors.loginRejected, { reason: result.reason }));
+			}
+		}
+
+		return false;
+	}
+
+	private async pollDevice(login: DeviceLogin): Promise<TokenResult> {
+		try {
+			return await this.requestTokens(
+				{ grant_type: DEVICE_CODE_GRANT, device_code: login.deviceCode },
+				login.registration,
+			);
+		} catch (error) {
+			// Switching to the browser on a phone can drop the connection; the next poll asks again.
+			if (error instanceof ConnectionError) {
+				return { ok: false, error: "authorization_pending", reason: error.message };
+			}
+
+			throw error;
+		}
+	}
+
 	async token(): Promise<string> {
 		const tokens = this.state.tokens;
 
@@ -188,31 +309,22 @@ export class OAuthClient {
 		await this.save();
 	}
 
-	private async requestTokens(grant: Record<string, string>): Promise<TokenResult> {
-		const registration = this.state.registration;
-
+	private async requestTokens(
+		grant: Record<string, string>,
+		registration = this.state.registration,
+	): Promise<TokenResult> {
 		if (!registration) {
 			throw new Error(t(($) => $.errors.startLogin));
 		}
 
-		const response = await this.transport({
-			url: registration.metadata.token_endpoint,
-			method: "POST",
-			headers: { "Content-Type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({
-				...grant,
-				client_id: registration.clientId,
-				resource: registration.resource,
-			}).toString(),
-		}).catch((cause: unknown) => {
-			throw new ConnectionError(
-				t(($) => $.errors.authUnavailable),
-				{ cause },
-			);
+		const response = await this.postForm(registration.metadata.token_endpoint, {
+			...grant,
+			client_id: registration.clientId,
+			resource: registration.resource,
 		});
 
 		if (response.status === 400 || response.status === 401) {
-			return { ok: false, reason: rejectionReason(response.status, response.text) };
+			return { ok: false, ...rejection(response.status, response.text) };
 		}
 
 		if (response.status !== 200) {
@@ -221,22 +333,36 @@ export class OAuthClient {
 
 		return { ok: true, tokens: v.parse(tokenResponseSchema, JSON.parse(response.text)) };
 	}
+
+	private async postForm(url: string, form: Record<string, string>) {
+		return await this.transport({
+			url,
+			method: "POST",
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams(form).toString(),
+		}).catch((cause: unknown) => {
+			throw new ConnectionError(
+				t(($) => $.errors.authUnavailable),
+				{ cause },
+			);
+		});
+	}
 }
 
-function rejectionReason(status: number, text: string): string {
+function rejection(status: number, text: string): { error?: string; reason: string } {
 	const parsed = v.safeParse(v.pipe(v.string(), v.parseJson(), tokenErrorSchema), text);
 
 	if (!parsed.success) {
-		return String(status);
+		return { reason: String(status) };
 	}
 
 	const { error, error_description: description } = parsed.output;
 
 	if (description === undefined) {
-		return `${status} ${error}`;
+		return { error, reason: `${status} ${error}` };
 	}
 
-	return `${status} ${error}: ${description}`;
+	return { error, reason: `${status} ${error}: ${description}` };
 }
 
 function issuedTokens(response: TokenResponse, refreshToken: string): Tokens {
